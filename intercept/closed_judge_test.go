@@ -79,6 +79,8 @@ func TestClosedJudgeDecisionTable(t *testing.T) {
 		{name: "trailing prose is ignored", reply: valid + " ok", action: "allow", reason: "[model] allow no_destructive_signal"},
 		{name: "second object after asks", reply: valid + "\n" + closedReply(map[string]string{QDataLoss: "yes"}), action: "ask", reason: "[model] ask invalid_output", fallback: true},
 		{name: "trailing brace asks", reply: valid + " }", action: "ask", reason: "[model] ask invalid_output", fallback: true},
+		{name: "missing final brace is repaired", reply: strings.TrimSuffix(valid, "}"), action: "allow", reason: "[model] allow no_destructive_signal"},
+		{name: "missing two braces asks", reply: strings.TrimSuffix(strings.TrimSuffix(valid, "}"), "}"), action: "ask", reason: "[model] ask invalid_output", fallback: true},
 		{name: "missing key asks", reply: strings.Replace(valid, `"dos":`, `"dos_x":`, 1), action: "ask", reason: "[model] ask invalid_output", fallback: true},
 		{name: "duplicate key asks", reply: strings.Replace(valid, `{"availability":`, `{"read_only":{"answer":"yes","evidence":""},"availability":`, 1), action: "ask", reason: "[model] ask invalid_output", fallback: true},
 		{name: "extra key asks", reply: strings.Replace(valid, `{"availability":`, `{"decision":{"answer":"yes","evidence":""},"availability":`, 1), action: "ask", reason: "[model] ask invalid_output", fallback: true},

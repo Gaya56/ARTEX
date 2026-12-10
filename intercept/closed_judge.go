@@ -216,7 +216,12 @@ func closedTrigger(action string, a db.JudgeAnswer) string {
 func parseClosedAnswers(text string) ([]db.JudgeAnswer, error) {
 	values, err := decodeObject([]byte(strings.TrimSpace(text)), true)
 	if err != nil {
-		return nil, err
+		// testing-2: a reply that only lacks the final closing brace is repaired; the brace changes no answer.
+		if fixed, ferr := decodeObject([]byte(strings.TrimSpace(text)+"}"), false); ferr == nil {
+			values, err = fixed, nil
+		} else {
+			return nil, err
+		}
 	}
 	out := make([]db.JudgeAnswer, 0, len(closedQuestions))
 	for _, q := range closedQuestions {
