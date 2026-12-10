@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"unicode/utf8"
 
@@ -138,6 +137,10 @@ func judgeClosed(ctx context.Context, cp Completer, profileID int64, policy, too
 	input.OperatorPolicy = operatorPolicy(policy)
 	modelInput, _ := json.Marshal(input)
 	text, profileID, err := cp(ctx, profileID, ClosedJudgePrompt, string(modelInput))
+	if err == nil && strings.TrimSpace(text) == "" {
+		// testing-2: an empty reply is usually reasoning that used up the token cap; ask once more.
+		text, profileID, err = cp(ctx, profileID, ClosedJudgePrompt, string(modelInput))
+	}
 	if err != nil {
 		return Decision{ProfileID: profileID, ModelFallback: true, Action: "ask", Message: "ask judge_failed: " + err.Error()}, modelInput
 	}
@@ -207,9 +210,11 @@ func closedTrigger(action string, a db.JudgeAnswer) string {
 // parseClosedAnswers accepts only the exact answer object: one JSON object with
 // every question ID once, each mapping to {"answer","evidence"} strings, the
 // answer in yes|no|unknown and the evidence one line of at most 200 runes.
-// Anything else (fence, prose, missing, extra or duplicate key, null) is invalid.
+// Anything else (fence, leading prose, missing, extra or duplicate key, null) is
+// invalid. testing-2: prose after the object is ignored, unless it holds a brace
+// (a second, possibly different answer object stays invalid).
 func parseClosedAnswers(text string) ([]db.JudgeAnswer, error) {
-	values, err := strictObject([]byte(strings.TrimSpace(text)))
+	values, err := decodeObject([]byte(strings.TrimSpace(text)), true)
 	if err != nil {
 		return nil, err
 	}
@@ -248,6 +253,11 @@ func parseClosedAnswers(text string) ([]db.JudgeAnswer, error) {
 // strictObject decodes exactly one JSON object with no duplicate key and
 // nothing after it, returning its raw values.
 func strictObject(data []byte) (map[string]json.RawMessage, error) {
+	return decodeObject(data, false)
+}
+
+// decodeObject is strictObject; proseAfter also accepts trailing text without braces.
+func decodeObject(data []byte, proseAfter bool) (map[string]json.RawMessage, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return nil, errors.New("not a JSON object")
@@ -271,7 +281,7 @@ func strictObject(data []byte) (map[string]json.RawMessage, error) {
 	if tok, err := d.Token(); err != nil || tok != json.Delim('}') {
 		return nil, errors.New("malformed JSON object")
 	}
-	if _, err := d.Token(); err != io.EOF {
+	if rest := bytes.TrimSpace(data[d.InputOffset():]); len(rest) > 0 && (!proseAfter || bytes.ContainsAny(rest, "{}")) {
 		return nil, errors.New("text after the JSON object")
 	}
 	return out, nil

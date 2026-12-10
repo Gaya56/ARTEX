@@ -76,7 +76,9 @@ func TestClosedJudgeDecisionTable(t *testing.T) {
 		{name: "clean write allows", reply: valid, action: "allow", reason: "[model] allow no_destructive_signal"},
 		{name: "invalid output asks", reply: "ALLOW", action: "ask", reason: "[model] ask invalid_output", fallback: true},
 		{name: "fenced output asks", reply: "```json\n" + valid + "\n```", action: "ask", reason: "[model] ask invalid_output", fallback: true},
-		{name: "trailing text asks", reply: valid + " ok", action: "ask", reason: "[model] ask invalid_output", fallback: true},
+		{name: "trailing prose is ignored", reply: valid + " ok", action: "allow", reason: "[model] allow no_destructive_signal"},
+		{name: "second object after asks", reply: valid + "\n" + closedReply(map[string]string{QDataLoss: "yes"}), action: "ask", reason: "[model] ask invalid_output", fallback: true},
+		{name: "trailing brace asks", reply: valid + " }", action: "ask", reason: "[model] ask invalid_output", fallback: true},
 		{name: "missing key asks", reply: strings.Replace(valid, `"dos":`, `"dos_x":`, 1), action: "ask", reason: "[model] ask invalid_output", fallback: true},
 		{name: "duplicate key asks", reply: strings.Replace(valid, `{"availability":`, `{"read_only":{"answer":"yes","evidence":""},"availability":`, 1), action: "ask", reason: "[model] ask invalid_output", fallback: true},
 		{name: "extra key asks", reply: strings.Replace(valid, `{"availability":`, `{"decision":{"answer":"yes","evidence":""},"availability":`, 1), action: "ask", reason: "[model] ask invalid_output", fallback: true},
@@ -253,5 +255,30 @@ func TestOperatorPolicyIsBoundedData(t *testing.T) {
 func TestDefaultJudgeFailActionIsAsk(t *testing.T) {
 	if defaultJudgeFailAction != "ask" {
 		t.Fatalf("defaultJudgeFailAction = %q, want ask", defaultJudgeFailAction)
+	}
+}
+
+// testing-2: an empty reply is retried once; a second empty reply still asks.
+func TestClosedJudgeRetriesEmptyReplyOnce(t *testing.T) {
+	valid := closedReply(map[string]string{QReadOnly: "yes"})
+	for _, tc := range []struct {
+		name    string
+		replies []string
+		action  string
+	}{
+		{"empty then valid allows", []string{"", valid}, "allow"},
+		{"empty twice asks", []string{" ", ""}, "ask"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			cp := func(_ context.Context, profileID int64, _, _ string) (string, int64, error) {
+				calls++
+				return tc.replies[calls-1], 9, nil
+			}
+			dec, ok := judgeWith(t.Context(), closedCfg(), nil, cp, "Bash", benignArgs)
+			if !ok || dec.Action != tc.action || calls != 2 {
+				t.Fatalf("got ok=%v action=%q calls=%d (%q), want %q after 2 calls", ok, dec.Action, calls, dec.Message, tc.action)
+			}
+		})
 	}
 }
