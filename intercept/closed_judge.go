@@ -143,7 +143,12 @@ func judgeClosed(ctx context.Context, cp Completer, profileID int64, policy, too
 	}
 	answers, err := parseClosedAnswers(text)
 	if err != nil {
-		return Decision{ProfileID: profileID, ModelFallback: true, Action: "ask", Message: "ask invalid_output: " + err.Error()}, modelInput
+		// testing-2: show how the reply starts, so an invalid output can be diagnosed.
+		head := []rune(strings.Join(strings.Fields(text), " "))
+		if len(head) > 120 {
+			head = head[:120]
+		}
+		return Decision{ProfileID: profileID, ModelFallback: true, Action: "ask", Message: fmt.Sprintf("ask invalid_output: %s; reply starts (%d bytes): %q", err.Error(), len(text), string(head))}, modelInput
 	}
 	action, reason := decideClosed(answers)
 	return Decision{ProfileID: profileID, Action: action, Message: reason, JudgeAnswers: answers}, modelInput

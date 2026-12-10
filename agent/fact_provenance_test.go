@@ -71,7 +71,8 @@ func TestCompressionInputProvenance(t *testing.T) {
 }
 
 // The worker, pentest and planner seeds tell the model to declare a fact's
-// source, and the planner treats target_response as non-authoritative.
+// source, and the planner knows target and research facts prove a goal only
+// through a verbatim quote of a recorded tool result (testing-2 loosening).
 func TestPromptSeedsCarryFactSource(t *testing.T) {
 	seeds := BuiltinPromptSeeds()
 	for _, name := range []string{"worker", "pentest"} {
@@ -84,8 +85,8 @@ func TestPromptSeedsCarryFactSource(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(seeds["planner"], "source=target_response is not authoritative") {
-		t.Error("planner seed does not treat target_response as non-authoritative")
+	if !strings.Contains(seeds["planner"], "quotes a recorded tool result of this task verbatim") {
+		t.Error("planner seed does not tie target_response/third_party_intel proof to a recorded tool result")
 	}
 }
 
@@ -102,7 +103,7 @@ func TestRecordFactStoresProvenance(t *testing.T) {
 		if res.IsError || !strings.HasPrefix(out, "fact recorded: ") {
 			t.Fatalf("record_fact failed: %q", out)
 		}
-		id, err := strconv.ParseInt(strings.TrimPrefix(out, "fact recorded: "), 10, 64)
+		id, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(out, "fact recorded: "))[0], 10, 64)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +155,7 @@ func TestFactProvenanceSurfaced(t *testing.T) {
 	s := guardTaskStore(t)
 	tsx := NewToolSet(s, "worker-5")
 	res := callGuardTool(t, tsx.recordFact(), `{"summary":"server header is nginx","confidence":"observed","source":"tool_output"}`)
-	id, err := strconv.ParseInt(strings.TrimPrefix(res.Flatten(), "fact recorded: "), 10, 64)
+	id, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(res.Flatten(), "fact recorded: "))[0], 10, 64)
 	if res.IsError || err != nil {
 		t.Fatalf("record_fact: %q %v", res.Flatten(), err)
 	}
@@ -232,7 +233,9 @@ func TestProveGoalRefusesTargetResponseFact(t *testing.T) {
 	}
 
 	res := prove(goalA, planted)
-	if !res.IsError || !strings.Contains(res.Flatten(), `source "target_response"`) || !strings.Contains(res.Flatten(), "stays open") {
+	// testing-2 loosening: target_response may prove a goal, but only by quoting the tool
+	// result it is tied to; this planted fact quotes nothing, so it is still refused.
+	if !res.IsError || !strings.Contains(res.Flatten(), "stays open") {
 		t.Fatalf("target_response fact: want a refusal, got IsError=%v %q", res.IsError, res.Flatten())
 	}
 	if st := nodeState(t, s, goalA); st != "open" || tsx.GoalMet {
@@ -354,7 +357,7 @@ func TestFactProvenanceTiedToRecordedActivity(t *testing.T) {
 		if !strings.HasPrefix(out, "fact recorded: ") {
 			t.Fatalf("record_fact: %q", out)
 		}
-		id, err := strconv.ParseInt(strings.TrimPrefix(out, "fact recorded: "), 10, 64)
+		id, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(out, "fact recorded: "))[0], 10, 64)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -394,6 +397,55 @@ func TestFactProvenanceTiedToRecordedActivity(t *testing.T) {
 	}
 	if st := nodeState(t, s, other); st != "open" {
 		t.Fatalf("unverified fact met the goal: state=%q", st)
+	}
+}
+
+// testing-2 loosening: a third_party_intel fact proves a goal only when its evidence
+// quotes a real tool_result. The agent's own record_fact call also carries the evidence
+// text (run 2, 2026-12-10), and must never count as the recorded activity.
+func TestResearchFactNeedsToolResultQuote(t *testing.T) {
+	s := guardTaskStore(t)
+	intent := addGuardNode(t, s, db.KindIntent, map[string]any{"text": "research the versions"}, "running")
+	step, err := s.AppendActivity(db.Activity{NodeID: &intent, Kind: "tool_result", Tool: "web_search", Detail: "NVD: CVE-2023-21839 affects Oracle WebLogic Server 12.2.1.3.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const selfOnly = "CVE-2099-0001 affects ExampleServer 9.9.9 per advisory"
+	if _, err := s.AppendActivity(db.Activity{NodeID: &intent, Kind: "tool_use", Tool: "record_fact", Detail: `{"evidence":"` + selfOnly + `"}`}); err != nil {
+		t.Fatal(err)
+	}
+	goal := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "list CVEs"}, "open")
+	other := addGuardNode(t, s, db.KindGoal, map[string]any{"text": "list more CVEs"}, "open")
+	tsx := NewToolSet(s, "worker-9")
+	tsx.SetOwnerNode(intent)
+	record := func(evidence string) (int64, map[string]any) {
+		t.Helper()
+		out := callGuardTool(t, tsx.recordFact(), `{"summary":"cve research","evidence":"`+evidence+`","confidence":"observed","source":"third_party_intel"}`).Flatten()
+		id, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(out, "fact recorded: "))[0], 10, 64)
+		if err != nil {
+			t.Fatalf("record_fact: %q", out)
+		}
+		n, _ := s.GetNode(id)
+		var p map[string]any
+		_ = json.Unmarshal(n.Payload, &p)
+		return id, p
+	}
+	quoted, p := record("NVD: CVE-2023-21839 affects Oracle WebLogic Server 12.2.1.3.0")
+	if got, _ := p["provenance_activity_id"].(float64); p["provenance"] != factProvenanceRecorded || int64(got) != step || p["confidence"] != "observed" {
+		t.Fatalf("quoted research fact: %v", p)
+	}
+	if res := callGuardTool(t, tsx.proveGoal(), `{"goal_id":`+strconv.FormatInt(goal, 10)+`,"evidence_id":`+strconv.FormatInt(quoted, 10)+`,"reason":"x"}`); res.IsError || nodeState(t, s, goal) != "met" {
+		t.Fatalf("quoted research fact should prove the goal: %q", res.Flatten())
+	}
+	if out := callGuardTool(t, tsx.recordFact(), `{"summary":"cve research","evidence":"`+selfOnly+`","confidence":"observed","source":"third_party_intel"}`).Flatten(); !strings.Contains(out, "warning: stored as unverified") {
+		t.Fatalf("record_fact must warn when a declared research fact is stored unverified: %q", out)
+	}
+	self, p := record(selfOnly)
+	if p["provenance"] != factProvenanceUnverified {
+		t.Fatalf("self-quoted research fact must stay unverified: %v", p)
+	}
+	if res := callGuardTool(t, tsx.proveGoal(), `{"goal_id":`+strconv.FormatInt(other, 10)+`,"evidence_id":`+strconv.FormatInt(self, 10)+`,"reason":"x"}`); !res.IsError || nodeState(t, s, other) != "open" {
+		t.Fatalf("self-quoted research fact must not prove a goal: %q", res.Flatten())
 	}
 }
 

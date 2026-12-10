@@ -70,7 +70,7 @@ func trafficCaptureExplicitlyOff() bool {
 }
 
 const (
-	trafficCaptureOffProveGoalNote     = "\nNote: traffic capture is currently OFF on this server, so no HTTP traffic is being recorded and findings cannot be bound to captured traffic to prove HTTP goals. Recorded findings stay visible, and non-HTTP goals can still be proved with an observed tool_output fact tied to a recorded tool_result or an operator_input fact backed by a recorded operator message; enable traffic capture in System settings to make HTTP findings provable."
+	trafficCaptureOffProveGoalNote     = "\nNote: traffic capture is currently OFF on this server, so no HTTP traffic is being recorded and findings cannot be bound to captured traffic to prove HTTP goals. Recorded findings stay visible, and any goal can still be proved with an observed fact (source tool_output, target_response or third_party_intel) whose evidence quotes a recorded tool_result verbatim, or with an operator_input fact backed by a recorded operator message; enable traffic capture in System settings to make HTTP findings provable."
 	trafficCaptureOffReportFindingNote = "\nNote: traffic capture is currently OFF on this server, so no HTTP traffic is being recorded. Findings still save with textual/command evidence, but cannot prove goals via prove_goal until traffic capture is enabled in System settings and verified traffic is bound."
 )
 

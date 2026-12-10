@@ -1664,17 +1664,14 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 				}
 				sourceRaw, _ := fp["source"].(string)
 				source := strings.ToLower(strings.TrimSpace(sourceRaw))
-				// A fact whose declared source is the target's own response is not
-				// authoritative (#124, F4): the target could have planted it.
-				if source == factSourceTargetResponse {
-					return actool.Errorf(fmt.Sprintf("prove_goal refused: fact %d has source \"target_response\" (its content comes from the target, which could have planted it), and such a fact never proves a goal. Goal %d stays open: prove it with a finding backed by verified bound traffic or with a verified task-scoped tool_output/operator_input fact.", ev, goal)), nil
-				}
+				// testing-2 loosening: target_response and third_party_intel facts may prove a goal
+				// when their evidence quotes a recorded tool_result of this task (checked below).
 				// Verify source matches provenance and references an actual activity of THIS task.
 				var wantOperator bool
 				switch {
 				case source == factSourceOperatorInput && prov == factProvenanceOperator:
 					wantOperator = true
-				case source == factSourceToolOutput && prov == factProvenanceRecorded:
+				case (source == factSourceToolOutput || source == factSourceTargetResponse || source == factSourceThirdPartyIntel) && prov == factProvenanceRecorded:
 					wantOperator = false
 				default:
 					return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): fact %d source %q with provenance %q cannot prove a goal. Goal %d stays open: use a verified finding, a task-scoped recorded tool_output fact, or an operator_input fact.", ev, sourceRaw, provRaw, goal)), nil
@@ -2055,7 +2052,9 @@ func (t *ToolSet) factProvenance(source, evidence string, intent int64) (status 
 		}
 		return factProvenanceOperator, id, ""
 	}
-	if source == factSourceToolOutput {
+	// testing-2 loosening: target and research facts must quote a real tool_result too (the loose
+	// lookup below can match the record_fact call that carries the evidence itself).
+	if source == factSourceToolOutput || source == factSourceTargetResponse || source == factSourceThirdPartyIntel {
 		quoted, fits := factQuotedLines(evidence)
 		if !fits {
 			return factProvenanceUnverified, 0, fmt.Sprintf("evidence has more than %d lines; quote only the few output lines that prove the fact, each exactly as the tool printed it", factEvidenceMaxLines)
@@ -2192,6 +2191,27 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	return id, nil
 }
 
+// unverifiedFactWarning tells the caller when a fact it declared as observed output,
+// target content, research or operator input was stored unverified, so it can record it
+// again with verbatim evidence instead of learning it from a prove_goal refusal
+// (testing-2, run 2b: workers joined quotes with "..." and never found out).
+func (t *ToolSet) unverifiedFactWarning(it factItem, id int64) string {
+	declared := strings.ToLower(strings.TrimSpace(it.Source))
+	if id <= 0 || declared == "" || declared == factSourceInference || t.ts == nil {
+		return ""
+	}
+	n, err := t.ts.GetNode(id)
+	if err != nil || n == nil {
+		return ""
+	}
+	var p map[string]any
+	if json.Unmarshal(n.Payload, &p) != nil || p["provenance"] != factProvenanceUnverified {
+		return ""
+	}
+	note, _ := p["provenance_note"].(string)
+	return "warning: stored as unverified, so it cannot prove a goal (" + note + "). To fix it, record it again with evidence copied verbatim from one tool output, one output line per evidence line, without \"...\" or joined lines."
+}
+
 // runningIntent is the intent this ToolSet works for (the worker's claimed
 // intent, set by SetOwnerNode), or 0 when the owner node is not an intent
 // (planner: the task root) or unknown.
@@ -2214,7 +2234,7 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 		"  · evidence = [one line] of key evidence supporting this conclusion: the one or two most proving output lines, copied verbatim from one tool output, **keep it brief**; the command and other details belong in detail, and large output blocks do not belong here.\n"+
 		"  · confidence = observed (seen directly in output) | inferred (inferred from phenomena).\n"+
 		"  · source = where the content came from: target_response (content the target itself returned: page bodies, headers, error messages, banners, even when a tool fetched it) | tool_output (a tool's own result about the target: port states, scanner verdicts, status codes, timings) | third_party_intel (OSINT, CVE databases, public reports) | operator_input (given by the human operator) |       inference (your own reasoning; the default when omitted). Any other value is refused.\n"+
-		"  · **evidence is checked against this intent's recorded activity**: every evidence line must appear verbatim in the one tool output it quotes (a line under 12 characters must be a whole output line), and text you wrote into a tool's input does not count. Shell and other free-text tool output can relay a target's words and cannot prove a goal by themselves. For operator_input, quote the operator's message to this intent.\n"+
+		"  · **evidence is checked against this intent's recorded activity**: every evidence line must appear verbatim in the one tool output it quotes (a line under 12 characters must be a whole output line), and text you wrote into a tool's input does not count. Shell and other free-text tool output can relay a target's words; quote it verbatim so the fact can be checked. For operator_input, quote the operator's message to this intent.\n"+
 		"  · **Negative conclusions** (not injectable / port closed / no entry found, etc.) state only \"observation + tentative reading\" — state what you actually saw; whether to abandon the direction is for the planner to decide globally; always provide evidence, mark inferred when the means weren't exhausted or the evidence is weak (including probed only once, looks-like), and mark observed only when truly exhausted and directly seen."+
 		recordFactContractNote,
 		recordFactSchema(),
@@ -2256,9 +2276,22 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 				if e, bad := errs["0"]; bad {
 					return actool.Errorf(e), nil
 				}
-				return actool.Text(fmt.Sprintf("fact recorded: %d", ids[0])), nil
+				msg := fmt.Sprintf("fact recorded: %d", ids[0])
+				if w := t.unverifiedFactWarning(items[0], ids[0]); w != "" {
+					msg += "\n" + w
+				}
+				return actool.Text(msg), nil
 			}
 			out := map[string]any{"ids": ids}
+			warns := map[string]string{}
+			for i, id := range ids {
+				if w := t.unverifiedFactWarning(items[i], id); id > 0 && w != "" {
+					warns[strconv.Itoa(i)] = w
+				}
+			}
+			if len(warns) > 0 {
+				out["unverified"] = warns
+			}
 			if len(errs) > 0 {
 				out["errors"] = errs
 				out["retry_instruction"] = "Retry only failed indices with complete facts, including summary. Successful indices were already saved; do not retry them."

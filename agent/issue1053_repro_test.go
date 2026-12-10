@@ -46,7 +46,7 @@ func i1053Record(t *testing.T, tsx *ToolSet, input string) int64 {
 	if !strings.HasPrefix(out, "fact recorded: ") {
 		t.Fatalf("record_fact: %q", out)
 	}
-	id, err := strconv.ParseInt(strings.TrimPrefix(out, "fact recorded: "), 10, 64)
+	id, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(out, "fact recorded: "))[0], 10, 64)
 	if err != nil {
 		t.Fatal(err)
 	}

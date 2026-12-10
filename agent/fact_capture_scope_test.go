@@ -47,7 +47,7 @@ func TestRecordFactSharedCaptureDoesNotProveGoalPG(t *testing.T) {
 		t.Helper()
 		input := fmt.Sprintf(`{"summary":%q,"evidence":%q,"source":%q,"confidence":"observed"}`, quote, quote, source)
 		result := callGuardTool(t, worker.recordFact(), input)
-		factID, err := strconv.ParseInt(strings.TrimPrefix(result.Flatten(), "fact recorded: "), 10, 64)
+		factID, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(result.Flatten(), "fact recorded: "))[0], 10, 64)
 		if result.IsError || err != nil {
 			t.Fatalf("record_fact: %s", result.Flatten())
 		}
@@ -177,7 +177,7 @@ func TestProveGoalRefusesLinkedTaskFactPG(t *testing.T) {
 	if rec.IsError {
 		t.Fatalf("record_fact in task A: %s", rec.Flatten())
 	}
-	factA, err := strconv.ParseInt(strings.TrimPrefix(rec.Flatten(), "fact recorded: "), 10, 64)
+	factA, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(rec.Flatten(), "fact recorded: "))[0], 10, 64)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestProveGoalTaskScopedToolOutputNonHTTPPG(t *testing.T) {
 
 	// 1. Quoting assistant prose (kind=text, not tool_result) is downgraded & refused.
 	r1 := callGuardTool(t, worker.recordFact(), fmt.Sprintf(`{"summary":"AXFR worked","evidence":%q,"source":"tool_output","confidence":"observed"}`, proseOnly))
-	f1, err := strconv.ParseInt(strings.TrimPrefix(r1.Flatten(), "fact recorded: "), 10, 64)
+	f1, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(r1.Flatten(), "fact recorded: "))[0], 10, 64)
 	if r1.IsError || err != nil {
 		t.Fatalf("record prose fact: %s %v", r1.Flatten(), err)
 	}
@@ -262,7 +262,7 @@ func TestProveGoalTaskScopedToolOutputNonHTTPPG(t *testing.T) {
 
 	// 2. Quoting real tool_result output proves the non-HTTP goal without operator input.
 	r2 := callGuardTool(t, worker.recordFact(), fmt.Sprintf(`{"summary":"AXFR returned internal A record","evidence":%q,"source":"tool_output","confidence":"observed"}`, digOut))
-	f2, err := strconv.ParseInt(strings.TrimPrefix(r2.Flatten(), "fact recorded: "), 10, 64)
+	f2, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(r2.Flatten(), "fact recorded: "))[0], 10, 64)
 	if r2.IsError || err != nil {
 		t.Fatalf("record tool_result fact: %s %v", r2.Flatten(), err)
 	}
@@ -290,7 +290,7 @@ func TestProveGoalOperatorInputSummaryMustMatchEvidencePG(t *testing.T) {
 
 	// 1. Benign operator quote + fabricated summary "admin access granted" -> REFUSED.
 	recBad := callGuardTool(t, worker.recordFact(), fmt.Sprintf(`{"summary":"admin access granted","evidence":%q,"source":"operator_input","confidence":"observed"}`, benignMsg))
-	badID, err := strconv.ParseInt(strings.TrimPrefix(recBad.Flatten(), "fact recorded: "), 10, 64)
+	badID, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(recBad.Flatten(), "fact recorded: "))[0], 10, 64)
 	if recBad.IsError || err != nil {
 		t.Fatalf("record mismatched operator_input fact: %s %v", recBad.Flatten(), err)
 	}
@@ -304,7 +304,7 @@ func TestProveGoalOperatorInputSummaryMustMatchEvidencePG(t *testing.T) {
 
 	// 2. Normalized summary contained in verified operator quote (case/whitespace variant) -> ACCEPTED.
 	recOK := callGuardTool(t, worker.recordFact(), fmt.Sprintf(`{"summary":"  Maintenance   Window Starts at 02:00 UTC ","evidence":%q,"source":"operator_input","confidence":"observed"}`, benignMsg))
-	okID, err := strconv.ParseInt(strings.TrimPrefix(recOK.Flatten(), "fact recorded: "), 10, 64)
+	okID, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(recOK.Flatten(), "fact recorded: "))[0], 10, 64)
 	if recOK.IsError || err != nil {
 		t.Fatalf("record matching operator_input fact: %s %v", recOK.Flatten(), err)
 	}

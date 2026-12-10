@@ -65,7 +65,7 @@ func TestRecordFactAssetAliases(t *testing.T) {
 			if out.IsError {
 				t.Fatal(out.Flatten())
 			}
-			id, err := strconv.ParseInt(strings.TrimPrefix(out.Flatten(), "fact recorded: "), 10, 64)
+			id, err := strconv.ParseInt(strings.Fields(strings.TrimPrefix(out.Flatten(), "fact recorded: "))[0], 10, 64)
 			if err != nil {
 				t.Fatal(out.Flatten(), err)
 			}

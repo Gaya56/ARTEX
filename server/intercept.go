@@ -66,8 +66,10 @@ func (s *Server) wireInterceptReviewer() {
 }
 
 // closedJudgeMaxTokens bounds the closed-question reply: eight short answers
-// with one evidence line of at most 200 characters each.
-const closedJudgeMaxTokens = 1536
+// with one evidence line of at most 200 characters each. testing-2: raised from
+// 1536, because OpenRouter models reason despite Thinking "disabled" and the
+// reasoning counts against the cap; every invalid judge reply hit exactly 1536.
+const closedJudgeMaxTokens = 8192
 
 // judgeProvider resolves the judge profile (0 → active/default) to a provider.
 func (s *Server) judgeProvider(profileID int64) (llm.Provider, int64, error) {
