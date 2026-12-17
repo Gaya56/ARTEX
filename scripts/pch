@@ -1,0 +1,42 @@
+#!/bin/bash
+# pch — run a command through the task egress proxy with proxychains-ng.
+# The per-task SOCKS endpoint is only known at spawn time (ALL_PROXY), and the
+# rootfs is read-only, so the config is templated into /tmp (a writable tmpfs)
+# on each run. Only forward (outbound) connections are possible; the worker has
+# no inbound path, so reverse shells cannot land here.
+set -euo pipefail
+
+if [[ -z "${ALL_PROXY:-}" ]]; then
+  echo "pch: ALL_PROXY is not set; no task proxy path. Nothing was run." >&2
+  exit 78  # EX_CONFIG
+fi
+if [[ $# -eq 0 ]]; then
+  echo "usage: pch <command> [args...]   (runs it through the task egress proxy)" >&2
+  exit 64  # EX_USAGE
+fi
+
+# socks5h://host:port[/...] -> host, port
+hostport="${ALL_PROXY#*://}"; hostport="${hostport%%/*}"
+host="${hostport%:*}"; port="${hostport##*:}"
+if [[ -z "$host" || -z "$port" || "$port" == "$hostport" ]]; then
+  echo "pch: cannot parse host:port from ALL_PROXY=$ALL_PROXY" >&2
+  exit 78
+fi
+
+# proxychains connects to the proxy with the raw libc resolver before its hooks
+# apply, so give it the proxy's IP, not a name. getent uses Docker's embedded DNS.
+ip="$(getent hosts "$host" | awk 'NR==1{print $1}')"
+[[ -n "$ip" ]] || ip="$host"  # already an IP, or let proxychains try the name
+
+conf="$(mktemp /tmp/proxychains.XXXXXX.conf)"
+cat >"$conf" <<EOF
+strict_chain
+proxy_dns
+remote_dns_subnet 224
+tcp_read_time_out 15000
+tcp_connect_time_out 8000
+[ProxyList]
+socks5 $ip $port
+EOF
+
+exec proxychains4 -f "$conf" "$@"

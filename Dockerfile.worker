@@ -149,9 +149,74 @@ RUN chmod -R a+rX /opt/wordlists
 COPY skills/ /app/skills/
 RUN chmod -R a+rX /app/skills
 
+# Active Directory toolset for the forward (worker -> target) AD path: SMB/LDAP
+# enumeration, BloodHound collection, Kerberos, and DCSync via impacket. Every
+# tool reaches the target only through the task egress proxy; proxychains-ng
+# (proxychains4) forces each tool's TCP through ALL_PROXY via the pch wrapper, so
+# scope and the never-list still gate every connection. No reverse-shell tooling
+# is added: the worker's network is inbound-isolated, so reverse shells can't land.
+#
+# netexec is pinned to v1.4.0: v1.5.x pulls certipy-ad>=5, which requires
+# Python 3.12, while this bookworm base ships 3.11. The pin also brings impacket
+# (examples installed as secretsdump.py, getTGT.py, GetUserSPNs.py, ...) and nxc.
+# Runtime tools (smbclient, ldap-utils, proxychains4) and the venv's shared-lib
+# deps (libffi8, libssl3) stay; the build-only -dev/compiler packages are purged.
+#
+# netexec is a Poetry project: a plain `pip install` ignores its poetry.lock and
+# resolves >= deps to latest, which breaks it at runtime (dploot 4.x drops the
+# dploot.lib.smb API v1.4.0 imports). So export the lock to a pinned requirements
+# set via a throwaway build venv, install that exact set, then the package itself
+# with --no-deps. Hashes are dropped because the lock pins impacket to a git
+# commit; every version is still pinned exactly (dploot 3.1.2, impacket @<commit>).
+ARG NETEXEC_VERSION=v1.4.0
+ARG BLOODHOUND_VERSION=1.9.0
+ARG KERBRUTE_VERSION=v1.0.3
+ARG KERBRUTE_SHA256_AMD64=710a9d2653c8bd3689e451778dab9daec0de4c4c75f900788ccf23ef254b122a
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      smbclient ldap-utils proxychains4; \
+    apt-get install -y --no-install-recommends \
+      python3-venv python3-dev build-essential libffi-dev libssl-dev git; \
+    git clone -q --depth 1 --branch "${NETEXEC_VERSION}" \
+      https://github.com/Pennyw0rth/NetExec /tmp/netexec; \
+    python3 -m venv /tmp/pvenv; \
+    /tmp/pvenv/bin/pip install --no-cache-dir -q poetry poetry-plugin-export; \
+    (cd /tmp/netexec && /tmp/pvenv/bin/poetry export --without-hashes \
+      -f requirements.txt -o /tmp/ad-requirements.txt); \
+    python3 -m venv /opt/ad; \
+    /opt/ad/bin/pip install --no-cache-dir --upgrade pip wheel; \
+    /opt/ad/bin/pip install --no-cache-dir -r /tmp/ad-requirements.txt; \
+    /opt/ad/bin/pip install --no-cache-dir --no-deps /tmp/netexec; \
+    /opt/ad/bin/pip install --no-cache-dir "bloodhound==${BLOODHOUND_VERSION}"; \
+    rm -rf /tmp/pvenv /tmp/netexec /tmp/ad-requirements.txt; \
+    # Verify the import that the dep drift broke, plus exec bits (nxc --version exits 1 by design).
+    /opt/ad/bin/python3 -c 'import nxc.protocols.smb, impacket, bloodhound'; \
+    test -x /opt/ad/bin/nxc; \
+    test -x /opt/ad/bin/bloodhound-python; \
+    test -x /opt/ad/bin/secretsdump.py; \
+    if [ "${TARGETARCH:-amd64}" = "amd64" ]; then \
+      curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+        "https://github.com/ropnop/kerbrute/releases/download/${KERBRUTE_VERSION}/kerbrute_linux_amd64" \
+        -o /usr/local/bin/kerbrute; \
+      echo "${KERBRUTE_SHA256_AMD64}  /usr/local/bin/kerbrute" | sha256sum -c -; \
+      chmod 0755 /usr/local/bin/kerbrute; \
+      test -x /usr/local/bin/kerbrute; \
+    fi; \
+    apt-get purge -y --auto-remove python3-dev build-essential libffi-dev libssl-dev git; \
+    rm -rf /var/lib/apt/lists/*; \
+    find / -xdev -perm /6000 -type f -exec chmod a-s {} +
+
+# pch: run any tool through the task egress proxy (templates proxychains from ALL_PROXY).
+COPY scripts/pch /usr/local/bin/pch
+RUN chmod 0755 /usr/local/bin/pch
+
 USER 10001:10001
 WORKDIR /workspace
-ENV HOME=/home/exec \
+# /opt/ad/bin first for the AD venv; /usr/local/bin stays before /usr/bin so the
+# task-proxy nmap override keeps priority over the stock package.
+ENV PATH=/opt/ad/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    HOME=/home/exec \
     LANG=C.UTF-8 \
     TERM=xterm \
     WORDLISTS_DIR=/opt/wordlists \
