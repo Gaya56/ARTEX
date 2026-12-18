@@ -172,12 +172,15 @@ ARG NETEXEC_VERSION=v1.4.0
 ARG BLOODHOUND_VERSION=1.9.0
 ARG KERBRUTE_VERSION=v1.0.3
 ARG KERBRUTE_SHA256_AMD64=710a9d2653c8bd3689e451778dab9daec0de4c4c75f900788ccf23ef254b122a
+ARG VOLATILITY3_VERSION=2.28.2
+ARG RUNASCS_VERSION=v1.5
+ARG RUNASCS_ZIP_SHA256=88f826096be1ed1be32dd45dc2381189df7c5f349c7b808edb872e68be4a9350
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
-      smbclient ldap-utils proxychains4; \
+      smbclient ldap-utils proxychains4 p7zip-full; \
     apt-get install -y --no-install-recommends \
-      python3-venv python3-dev build-essential libffi-dev libssl-dev git; \
+      python3-venv python3-dev build-essential libffi-dev libssl-dev git unzip; \
     git clone -q --depth 1 --branch "${NETEXEC_VERSION}" \
       https://github.com/Pennyw0rth/NetExec /tmp/netexec; \
     python3 -m venv /tmp/pvenv; \
@@ -189,12 +192,26 @@ RUN set -eux; \
     /opt/ad/bin/pip install --no-cache-dir -r /tmp/ad-requirements.txt; \
     /opt/ad/bin/pip install --no-cache-dir --no-deps /tmp/netexec; \
     /opt/ad/bin/pip install --no-cache-dir "bloodhound==${BLOODHOUND_VERSION}"; \
+    /opt/ad/bin/pip install --no-cache-dir "volatility3==${VOLATILITY3_VERSION}"; \
     rm -rf /tmp/pvenv /tmp/netexec /tmp/ad-requirements.txt; \
     # Verify the import that the dep drift broke, plus exec bits (nxc --version exits 1 by design).
     /opt/ad/bin/python3 -c 'import nxc.protocols.smb, impacket, bloodhound'; \
     test -x /opt/ad/bin/nxc; \
     test -x /opt/ad/bin/bloodhound-python; \
     test -x /opt/ad/bin/secretsdump.py; \
+    test -x /usr/bin/7z; \
+    /opt/ad/bin/python3 -c 'import volatility3'; \
+    test -x /opt/ad/bin/vol; \
+    ln -s /opt/ad/bin/vol /usr/local/bin/volatility3; \
+    test -x /usr/local/bin/volatility3; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+      "https://github.com/antonioCoco/RunasCs/releases/download/${RUNASCS_VERSION}/RunasCs.zip" \
+      -o /tmp/RunasCs.zip; \
+    echo "${RUNASCS_ZIP_SHA256}  /tmp/RunasCs.zip" | sha256sum -c -; \
+    unzip -p /tmp/RunasCs.zip RunasCs.exe > /usr/local/bin/RunasCs.exe; \
+    chmod 0755 /usr/local/bin/RunasCs.exe; \
+    test -s /usr/local/bin/RunasCs.exe; \
+    rm -f /tmp/RunasCs.zip; \
     if [ "${TARGETARCH:-amd64}" = "amd64" ]; then \
       curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
         "https://github.com/ropnop/kerbrute/releases/download/${KERBRUTE_VERSION}/kerbrute_linux_amd64" \
@@ -203,7 +220,7 @@ RUN set -eux; \
       chmod 0755 /usr/local/bin/kerbrute; \
       test -x /usr/local/bin/kerbrute; \
     fi; \
-    apt-get purge -y --auto-remove python3-dev build-essential libffi-dev libssl-dev git; \
+    apt-get purge -y --auto-remove python3-dev build-essential libffi-dev libssl-dev git unzip; \
     rm -rf /var/lib/apt/lists/*; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 

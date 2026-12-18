@@ -23,14 +23,19 @@ DCSync over SMB) is already forward, so missing tools were the only blocker.
 | Tool | For | How installed |
 |---|---|---|
 | netexec (`nxc`) | SMB/LDAP/WinRM enum + exec | git tag v1.4.0, into venv `/opt/ad` |
-| impacket (`secretsdump.py`, `getTGT.py`, `GetUserSPNs.py`, ...) | DCSync, Kerberos | comes with netexec's locked deps |
+| impacket (`secretsdump.py`, `addcomputer.py`, `rbcd.py`, `getST.py`, `mssqlclient.py`, `getTGT.py`, `GetUserSPNs.py`, ...) | DCSync, RBCD, Kerberos, MSSQL | comes with netexec's locked deps |
 | bloodhound-python | BloodHound AD graph collection | pip `bloodhound==1.9.0` |
 | smbclient, ldapsearch | SMB shares, LDAP queries | apt `smbclient`, `ldap-utils` |
 | kerbrute | Kerberos user/pass spray | GitHub binary v1.0.3, checksum-pinned |
+| volatility3 / `vol` | memory and dump analysis | PyPI `volatility3==2.28.2` in `/opt/ad` |
+| `7z`, `7za`, `7zr` | archive extraction | apt `p7zip-full` |
+| `RunasCs.exe` | Windows remote process execution | RunasCs v1.5 ZIP, SHA256-pinned |
 | proxychains4 + `pch` wrapper | force every tool through the proxy | apt `proxychains4` + `scripts/pch` |
 
 We **skipped** evil-winrm (nxc covers WinRM exec) and msfvenom (its reverse
-payloads can't route here anyway).
+payloads can't route here anyway). RunasCs is stored for SMB upload; it is not
+run directly inside Linux. Use `7z` for dump/archive extraction and `volatility3`
+or `vol` for memory analysis.
 
 ## How the proxy routing works (`pch`)
 

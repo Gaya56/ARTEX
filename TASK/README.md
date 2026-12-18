@@ -16,6 +16,7 @@ My working runbooks, checklists, and plans. Start here.
 | Checklist | [Post-task / startup](Checklists/Post-task-list.md) | Start the stack and validate a new task |
 | How-to | [HTB VPN](How-To/HTB-VPN-connect.md) | Connect a Codespace to the HTB lab |
 | How-to | [Worker AD tools](How-To/Worker-AD-tools.md) | AD tools, proxy routing, and worker rebuilds |
+| Inventory | [Tools and agents](Tools-and-Agents.md) | Actual worker tools, skills, MCP, and agent access |
 
 ## Adding notes
 
