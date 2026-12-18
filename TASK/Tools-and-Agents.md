@@ -6,8 +6,8 @@ This is the live capability reference for the current Codespace. Verify after re
 
 - **Workers:** execute shell commands inside `artex-worker:local` with `/opt/ad/bin` on `PATH`.
 - **Skills:** 17 skill folders are mounted at `/app/skills` and available through the `Skill` meta-tool when assigned/visible.
-- **MCP:** MCP servers are available only when enabled and visible/bound to the agent. Two registrations exist, but both are currently disabled.
-- **Browser:** private headless browser support exists, but the registered `browser` MCP server is disabled.
+- **MCP:** MCP servers are available only when enabled and visible/bound to the agent. Browser MCP is enabled and bound to all existing enabled agents.
+- **Browser:** private headless browser support is enabled through the registered `browser` MCP server.
 - **Worker network:** target access remains through task-scoped egress and proxychains when used.
 
 ## Worker executables
@@ -67,7 +67,7 @@ Skill directories must remain under the mounted `/app/skills` tree and must be a
 | Name | Transport | Command / URL | Current state | Agent access |
 |---|---|---|---|---|
 | `ScopeSentry` | HTTP | URL configured in database | **Disabled** | Enable and assign/bind in System settings |
-| `browser` | stdio | `playwright-mcp --headless --browser chromium --proxy-server http://127.0.0.1:8788` | **Disabled** | Enable and assign/bind to use browser MCP tools |
+| `browser` | stdio | `playwright-mcp --headless --browser chromium --proxy-server http://127.0.0.1:8788` | **Enabled** | Bound to all 8 existing enabled agent profiles |
 
 ARTEX also provides a separate external MCP server: `artex-mcp-server`. It exposes read-only task/finding/report tools and operator actions such as `artex_create_task` and `artex_start_finding_retest`. It is a client-facing bridge, not an MCP server currently registered in the agent database.
 
