@@ -151,6 +151,7 @@ services:
       - ${ARTEX_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
       - ./data/tasks:/app/data/tasks
       - ./data/egress-audit:/app/data/egress-audit
+      - ./config/mcp-profiles.json:/etc/artex/mcp-profiles.json:ro
       # The key dir is deliberately NOT mounted here. The runner only needs the key
       # dir's HOST PATH (to refuse an extra bind that resolves into it); it derives
       # that from the data mount above, or from ARTEX_HOST_KEYS_ROOT, so jwt.key and
@@ -164,6 +165,7 @@ services:
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
       ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-artex-worker:local}
       ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-artex-egress-proxy:local}
+      ARTEX_MCP_PROFILES_FILE: /etc/artex/mcp-profiles.json
       # Extra operator bind mounts added to every worker (HOST:/mnt/extra/<subpath>[:ro], read-only, strictly under /mnt/extra outside /workspace); see .env.example.
       ARTEX_WORKER_EXTRA_BINDS: ${ARTEX_WORKER_EXTRA_BINDS:-}
       # Allowlist of host roots (comma-separated absolute paths) extra-bind sources

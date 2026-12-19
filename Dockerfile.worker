@@ -175,12 +175,23 @@ ARG KERBRUTE_SHA256_AMD64=710a9d2653c8bd3689e451778dab9daec0de4c4c75f900788ccf23
 ARG VOLATILITY3_VERSION=2.28.2
 ARG RUNASCS_VERSION=v1.5
 ARG RUNASCS_ZIP_SHA256=88f826096be1ed1be32dd45dc2381189df7c5f349c7b808edb872e68be4a9350
+ARG EVIL_WINRM_VERSION=4.1
+ARG BLOODYAD_VERSION=2.5.7
+ARG CHISEL_VERSION=v1.12.0
+ARG CHISEL_SHA256_AMD64=f3f180f1d93aa72cce4e6386f98cc06569a0146fbd65eb4423cf83e6434bcfe6
+ARG ROCKYOU_SHA256=47c070a029bcdb4cbd0e02c69fed136ef46dce4048ddbadf177daa5e885b8172
+ARG TARGETED_KERBEROAST_COMMIT=5857fb41300e934068f500fa545b2f005be0df11
+ARG PYGPOABUSE_COMMIT=c18e1de919ed465f6b55104d596f7eabba6b9668
+ARG CVE_2255_COMMIT=fe9d1ae109e4f6196bc51ebebb530d78f100dff3
 RUN set -eux; \
+    export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
+    echo 'wireshark-common wireshark-common/install-setuid boolean false' | debconf-set-selections; \
     apt-get install -y --no-install-recommends \
-      smbclient ldap-utils proxychains4 p7zip-full; \
+      smbclient ldap-utils proxychains4 p7zip-full hashcat tshark \
+      libreoffice-core libreoffice-calc ruby-full ruby-dev libreadline-dev; \
     apt-get install -y --no-install-recommends \
-      python3-venv python3-dev build-essential libffi-dev libssl-dev git unzip; \
+      python3-venv python3-dev build-essential libffi-dev libssl-dev git unzip gzip curl; \
     git clone -q --depth 1 --branch "${NETEXEC_VERSION}" \
       https://github.com/Pennyw0rth/NetExec /tmp/netexec; \
     python3 -m venv /tmp/pvenv; \
@@ -193,6 +204,8 @@ RUN set -eux; \
     /opt/ad/bin/pip install --no-cache-dir --no-deps /tmp/netexec; \
     /opt/ad/bin/pip install --no-cache-dir "bloodhound==${BLOODHOUND_VERSION}"; \
     /opt/ad/bin/pip install --no-cache-dir "volatility3==${VOLATILITY3_VERSION}"; \
+    /opt/ad/bin/pip install --no-cache-dir "bloodyAD==${BLOODYAD_VERSION}"; \
+    gem install evil-winrm --no-document --install-dir /opt/ad --bindir /opt/ad/bin --version "${EVIL_WINRM_VERSION}"; \
     rm -rf /tmp/pvenv /tmp/netexec /tmp/ad-requirements.txt; \
     # Verify the import that the dep drift broke, plus exec bits (nxc --version exits 1 by design).
     /opt/ad/bin/python3 -c 'import nxc.protocols.smb, impacket, bloodhound'; \
@@ -212,6 +225,41 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/RunasCs.exe; \
     test -s /usr/local/bin/RunasCs.exe; \
     rm -f /tmp/RunasCs.zip; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+      "https://github.com/jpillora/chisel/releases/download/${CHISEL_VERSION}/chisel_1.12.0_linux_amd64.gz" \
+      -o /tmp/chisel.gz; \
+    echo "${CHISEL_SHA256_AMD64}  /tmp/chisel.gz" | sha256sum -c -; \
+    gzip -dc /tmp/chisel.gz > /opt/ad/bin/chisel; \
+    chmod 0755 /opt/ad/bin/chisel; \
+    rm -f /tmp/chisel.gz; \
+    mkdir -p /opt/wordlists; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+      "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Leaked-Databases/rockyou.txt.tar.gz" \
+      -o /tmp/rockyou.txt.tar.gz; \
+    echo "${ROCKYOU_SHA256}  /tmp/rockyou.txt.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/rockyou.txt.tar.gz -C /opt/wordlists rockyou.txt; \
+    rm -f /tmp/rockyou.txt.tar.gz; \
+    git clone -q https://github.com/ShutdownRepo/targetedKerberoast.git /opt/ad/targetedKerberoast; \
+    git -C /opt/ad/targetedKerberoast checkout -q "${TARGETED_KERBEROAST_COMMIT}"; \
+    chmod 0755 /opt/ad/targetedKerberoast/targetedKerberoast.py; \
+    ln -sf /opt/ad/targetedKerberoast/targetedKerberoast.py /opt/ad/bin/targetedKerberoast.py; \
+    git clone -q https://github.com/Hackndo/pyGPOAbuse.git /opt/ad/pyGPOAbuse; \
+    git -C /opt/ad/pyGPOAbuse checkout -q "${PYGPOABUSE_COMMIT}"; \
+    /opt/ad/bin/pip install --no-cache-dir --no-deps /opt/ad/pyGPOAbuse; \
+    git clone -q https://github.com/elweth-sec/cve-2023-2255.git /opt/ad/cve-2023-2255; \
+    git -C /opt/ad/cve-2023-2255 checkout -q "${CVE_2255_COMMIT}"; \
+    test -x /opt/ad/bin/chisel; \
+    test -x /opt/ad/bin/targetedKerberoast.py; \
+    test -s /opt/wordlists/rockyou.txt; \
+    test -x /opt/ad/bin/bloodyAD; \
+    test -x /opt/ad/bin/evil-winrm; \
+    test -x /usr/bin/hashcat; \
+    test -x /usr/bin/tshark; \
+    test -x /usr/bin/soffice; \
+    ln -sf /usr/bin/soffice /usr/local/bin/soffice; \
+    test -x /usr/local/bin/soffice; \
+    test -d /opt/ad/pyGPOAbuse; \
+    test -d /opt/ad/cve-2023-2255; \
     if [ "${TARGETARCH:-amd64}" = "amd64" ]; then \
       curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
         "https://github.com/ropnop/kerbrute/releases/download/${KERBRUTE_VERSION}/kerbrute_linux_amd64" \
@@ -220,7 +268,7 @@ RUN set -eux; \
       chmod 0755 /usr/local/bin/kerbrute; \
       test -x /usr/local/bin/kerbrute; \
     fi; \
-    apt-get purge -y --auto-remove python3-dev build-essential libffi-dev libssl-dev git unzip; \
+    apt-get purge -y python3-dev build-essential libffi-dev libssl-dev git unzip; \
     rm -rf /var/lib/apt/lists/*; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 

@@ -1,0 +1,9 @@
+{
+  "cve-mcp": {
+    "image": "artex-mcp-cve:local",
+    "command": "/usr/local/bin/cve-mcp-server",
+    "args": [],
+    "env": {},
+    "memory_mib": 1024
+  }
+}
