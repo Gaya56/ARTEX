@@ -101,7 +101,7 @@ func TestDockerSandboxLandlockPolicy(t *testing.T) {
 		head -c 4 /dev/zero | wc -c
 		bash -c 'echo nested' >/dev/null
 		python3 -c 'print("py")' >/dev/null
-		mkdir -p /workspace/pc && echo 'print(1)' > /workspace/pc/m.py && python3 -m py_compile /workspace/pc/m.py
+		mkdir -p /workspace/pc && chmod 0777 /workspace/pc && echo 'print(1)' > /workspace/pc/m.py && python3 -m py_compile /workspace/pc/m.py
 		head -c 32 /app/skills/patch-diff/SKILL.md >/dev/null && echo SKILLS_READABLE
 		echo NORMAL_OK
 	`)
