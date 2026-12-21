@@ -21,7 +21,7 @@ DCSync over SMB) is already forward, so missing tools were the only blocker.
 ## What we added
 
 | Tool | For | How installed |
-|---|---|---|
+| --- | --- | --- |
 | netexec (`nxc`) | SMB/LDAP/WinRM enum + exec | git tag v1.4.0, into venv `/opt/ad` |
 | impacket (`secretsdump.py`, `addcomputer.py`, `rbcd.py`, `getST.py`, `mssqlclient.py`, `getTGT.py`, `GetUserSPNs.py`, ...) | DCSync, RBCD, Kerberos, MSSQL | comes with netexec's locked deps |
 | bloodhound-python | BloodHound AD graph collection | pip `bloodhound==1.9.0` |
@@ -31,11 +31,19 @@ DCSync over SMB) is already forward, so missing tools were the only blocker.
 | `7z`, `7za`, `7zr` | archive extraction | apt `p7zip-full` |
 | `RunasCs.exe` | Windows remote process execution | RunasCs v1.5 ZIP, SHA256-pinned |
 | proxychains4 + `pch` wrapper | force every tool through the proxy | apt `proxychains4` + `scripts/pch` |
+| Evil-WinRM | interactive WinRM sessions | Ruby gem 4.1, executable `/opt/ad/bin/evil-winrm` |
+| Hashcat + rockyou | password/hash cracking | apt `hashcat`; `/opt/wordlists/rockyou.txt` |
+| Tshark | packet capture and protocol analysis | apt `tshark` |
+| LibreOffice / `soffice` | document extraction and conversion | apt `libreoffice-core`, `libreoffice-calc` |
+| Chisel | SOCKS/proxy tunnel binary | pinned v1.12.0 Linux amd64 release |
+| bloodyAD | AD object and ACL operations | pip 2.5.7 in `/opt/ad` |
+| targetedKerberoast | targeted Kerberoasting | pinned git checkout, symlink on `/opt/ad/bin` |
+| pyGPOAbuse | GPO abuse workflows | pinned git checkout at `/opt/ad/pyGPOAbuse` |
+| CVE-2023-2255 PoC | LibreOffice CVE-2023-2255 evidence | pinned git checkout at `/opt/ad/cve-2023-2255` |
 
-We **skipped** evil-winrm (nxc covers WinRM exec) and msfvenom (its reverse
-payloads can't route here anyway). RunasCs is stored for SMB upload; it is not
-run directly inside Linux. Use `7z` for dump/archive extraction and `volatility3`
-or `vol` for memory analysis.
+RunasCs is stored for SMB upload; it is not run directly inside Linux. Use `7z`
+for dump/archive extraction and `volatility3` or `vol` for memory analysis.
+Reverse-shell payloads do not need msfvenom because worker egress is outbound-only.
 
 ## How the proxy routing works (`pch`)
 
@@ -49,7 +57,7 @@ still goes out via the same SOCKS proxy. Usage: `pch nxc smb <ip>`,
 
 ## Result (smoke test, through the real proxy)
 
-```
+```text
 [proxychains] Strict chain ... 1080 ... 10.129.96.228:445 ... OK
 SMB  10.129.96.228  445  DC-ANALYSIS  [*] Windows 10 / Server 2019 Build 17763 x64
      (name:DC-ANALYSIS) (domain:analysis.htb) (signing:True) (SMBv1:False)
@@ -57,6 +65,58 @@ SMB  10.129.96.228  445  DC-ANALYSIS  [*] Windows 10 / Server 2019 Build 17763 x
 
 The box is the domain controller `DC-ANALYSIS` for `analysis.htb`. End-to-end path
 works: worker -> proxychains -> egress proxy -> box.
+
+## UI and MCP side
+
+Installing a worker executable does **not** require an MCP or skill binding. Worker
+commands run inside the worker container, while the UI bindings control whether
+an agent can call MCP servers or invoke skills.
+
+Verified MCP setup:
+
+- `browser` is enabled and bound to all eight agents.
+- `cve-mcp` is enabled and bound to all agents except Worker.
+- CVE MCP is task-scoped stdio; add the runner profile in
+  `config/mcp-profiles.json`, mount it in `docker-compose.yml`, and recreate the
+  runner. Register it through **System → MCP** using name `cve-mcp`, transport
+  `stdio`, and command `/usr/local/bin/cve-mcp-server`.
+- Browser registration uses `playwright-mcp --headless --browser chromium
+  --proxy-server http://127.0.0.1:8788`.
+
+Skills are assigned additively through **System → Skill**. Worker and Pentest
+have all 17 repository skills enabled; Planner, Report writer, Retest, Main,
+Goal Decomposer, and Auto have the role-relevant subset. Do not revoke existing
+skill rows when adding new tools.
+
+Agent shell/model settings are independent of worker image contents:
+
+- Interactive shell: Worker, Planner, and Pentest.
+- Web search: Main, Planner, and Worker.
+- GLM 5.3: Main, Planner, and Pentest.
+- DeepSeek V4 Pro: Goal Decomposer, Worker, Auto, Report writer, and Retest.
+- Max loop turns: `0` for unlimited.
+- Run duration: `3600` seconds for Main, Planner, Worker, and Pentest.
+
+Verify MCP visibility in the UI, and confirm persistence with:
+
+```bash
+docker compose exec -T postgres psql -U artex -d artex -c "
+SELECT a.name AS agent, v.enabled
+FROM agent_visibility v
+JOIN agents a ON a.id=v.agent_id
+JOIN mcp_servers m ON m.id=v.resource_id
+WHERE m.name='cve-mcp' AND v.resource_kind='mcp'
+ORDER BY a.name;
+"
+
+docker compose exec -T postgres psql -U artex -d artex -c "
+SELECT a.key, count(*) FILTER (WHERE v.enabled) AS enabled_skills
+FROM agents a
+LEFT JOIN agent_skill_visibility v ON v.agent_id=a.id
+GROUP BY a.id,a.key
+ORDER BY a.id;
+"
+```
 
 ## Reusable playbook (adding any worker tool)
 
@@ -74,8 +134,11 @@ works: worker -> proxychains -> egress proxy -> box.
    custom nmap override still wins.
 4. **Build:** `cd ARTEX && docker compose --profile build-only build artex-worker`.
    The runner uses `artex-worker:local` on the next spawn — no stack restart needed.
+   Record the full image ID and replace the runner/worker cache only if the runner
+   is already holding an older image session.
 5. **Smoke test through the real proxy without running a task:** start the egress
    proxy scoped to the box, then run the tool via `pch`:
+
    ```bash
    docker network create smoke-net
    docker run -d --name smoke-proxy --network smoke-net \
@@ -96,5 +159,31 @@ works: worker -> proxychains -> egress proxy -> box.
   requirements set, install that, then the package with `--no-deps`.
 - **`nxc --version` exits non-zero by design** — don't use it as a build/health
   gate (it aborts `set -e`). Verify with an import and the exec bit instead.
+- **Do not purge Ruby or `gzip` after Evil-WinRM installation.** Ruby runtime,
+  `gzip`, and Ruby readline support must remain for Evil-WinRM and Chisel.
+- **Do not let pyGPOAbuse replace bloodyAD dependencies.** Install pyGPOAbuse with
+  `--no-deps` after bloodyAD and verify both executables/imports before export.
+- **Use `DEBIAN_FRONTEND=noninteractive` and preseed Tshark.** This prevents the
+  Wireshark setuid prompt from blocking a non-interactive Docker build.
+- **Verify the image, then commit Docker/config files together.** A successful
+  Docker build does not prove an executable or PoC exists inside the image.
 - **`/tmp` and `/home/exec` are the only writable paths** in a running worker
   (tmpfs); anything a tool writes at runtime must go there.
+
+## Verified fresh-image smoke test
+
+```bash
+cd /workspaces/ARTEX
+docker image inspect artex-worker:local --format '{{.Id}} {{.Created}}'
+
+docker run --rm artex-worker:local sh -c '
+for t in evil-winrm hashcat tshark soffice chisel bloodyAD targetedKerberoast.py; do
+  printf "%s: " "$t"
+  command -v "$t" || echo MISSING
+done
+ls -d /opt/ad/pyGPOAbuse /opt/ad/cve-2023-2255 2>/dev/null || echo "MISSING PoC"
+'
+```
+
+The current fresh image is `sha256:2f77b7562d970bc82095bec83aedd9dd5b39e9cfc15931f80206df0bf76de2e0`;
+it differs from stale image `0532721e11eccb02ba0f9eefaff302982c7feb3afc68dc86cc1607dcdf5651f1`.

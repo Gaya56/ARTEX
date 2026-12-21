@@ -1,7 +1,7 @@
 # HTB: connect the Codespace to the lab VPN
 
 How the Codespace joins the HTB lab network so ARTEX can reach the box.
-Done Dec 17, 2026 for HTB "Analysis" (US Machines VIP+ 4).
+Updated Dec 19, 2026 for US Machines VIP+ 4.
 
 ## Why
 
@@ -18,11 +18,11 @@ Click **Connect to Machines > OpenVPN**, choose server **US Machines VIP+ 4** an
 | Step | What | Command |
 |---|---|---|
 | 1 | Install OpenVPN (once per Codespace) | `sudo apt-get install -y openvpn` |
-| 2 | Move the file out of the repo and lock it | `mkdir -p ~/htb && mv "/workspaces/ARTEX/machines_us-dedivip-4 (2).ovpn" ~/htb/htb.ovpn && chmod 600 ~/htb/htb.ovpn` |
+| 2 | Move the file out of the repo and lock it | `mkdir -p ~/htb && mv "/workspaces/ARTEX/TASK/VPN/machines_us-dedivip-4 (6).ovpn" ~/htb/htb.ovpn && chmod 700 ~/htb && chmod 600 ~/htb/htb.ovpn` |
 | 3 | Check it runs no scripts | `grep -E '^(remote\|proto\|up\|down\|script-security)' ~/htb/htb.ovpn` (only `remote` and `proto` lines) |
 | 4 | Make git ignore it | `echo '*.ovpn' >> /workspaces/ARTEX/.git/info/exclude` |
 | 5 | Connect in the background | `sudo openvpn --config ~/htb/htb.ovpn --daemon htbvpn --log ~/htb/openvpn.log --writepid ~/htb/openvpn.pid` |
-| 6 | Check it's up | `sudo tail ~/htb/openvpn.log` shows **Initialization Sequence Completed**, and `ip -4 addr show tun0` shows a 10.10.x.x address (ours: `10.10.14.104`) |
+| 6 | Check it's up | `sudo tail ~/htb/openvpn.log` shows **Initialization Sequence Completed**, and `ip -4 addr show tun0` shows a 10.10.x.x address. Verified: `10.10.14.104` |
 | 7 | Disconnect when done | `sudo kill $(cat ~/htb/openvpn.pid)` |
 
 ## Lessons

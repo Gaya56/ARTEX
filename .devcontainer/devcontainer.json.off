@@ -1,0 +1,43 @@
+{
+  "name": "ARTEX",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "runArgs": ["--init", "--privileged"],
+  "mounts": [
+    "source=dind-var-lib-docker,target=/var/lib/docker,type=volume"
+  ],
+  "forwardPorts": [8787, 8788],
+  "portsAttributes": {
+    "8787": {
+      "label": "ARTEX Web UI",
+      "onAutoForward": "openBrowser",
+      "visibility": "private"
+    },
+    "8788": {
+      "label": "ARTEX Recording Proxy",
+      "visibility": "private"
+    }
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "version": "latest",
+      "moby": "true",
+      "dockerDashComposeVersion": "v2"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "GitHub.codespaces",
+        "GitHub.copilot",
+        "GitHub.copilot-chat",
+        "ms-vscode.js-debug",
+        "anthropic.claude-code",
+        "ms-azuretools.vscode-docker",
+        "eamodio.gitlens",
+        "DavidAnson.vscode-markdownlint",
+        "christian-kohler.npm-intellisense"
+      ]
+    }
+  },
+  "postStartCommand": "bash .devcontainer/post-start.sh"
+}

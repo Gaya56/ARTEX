@@ -111,6 +111,9 @@ if [ $((domains + cidrs)) -eq 0 ] && [ "$ALLOW_EMPTY" -ne 1 ]; then
   die "the export has no entry. With EGRESS_MODE unset, empty scope lists make egress-guard fall back to monitor (no blocking). Set EGRESS_MODE=enforce in .env and re-run with --allow-empty to write empty lists"
 fi
 
+chmod 0644 "$NEW_DOMAINS" "$NEW_CIDRS" \
+  || die "could not set staged scope list permissions"
+
 mv -f "$NEW_DOMAINS" "$LISTS/scope-domains.txt" \
   || die "could not replace $LISTS/scope-domains.txt"
 if ! mv -f "$NEW_CIDRS" "$LISTS/scope-cidrs.txt"; then
