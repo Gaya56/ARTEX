@@ -127,7 +127,7 @@ WHERE id=$1 AND status='pending' AND target_key IS NULL FOR UPDATE`, id).Scan(&h
 // target gate is off gets the system denial a human approval gets
 // (ErrTargetGateDisabled).
 func (d *DB) ResolveTargetRequestTurbo(id int64, resolved *TargetAddresses) (pin *TargetPin, ok bool, err error) {
-	return d.resolveTargetRequest(id, true, decisionActor{class: DecidedByTurbo}, resolved)
+	return d.resolveTargetRequest(id, true, decisionActor{class: DecidedByTurbo}, resolved, nil)
 }
 
 type scopeQuerier interface {
@@ -167,11 +167,28 @@ func loadTaskBlockRules(q scopeQuerier, taskID int64) ([]AssetInterceptRule, err
 	if q == nil {
 		return nil, errors.New("no database connection")
 	}
-	var out []AssetInterceptRule
 	rows, err := q.Query(`SELECT id, enabled, kind, pattern, COALESCE(note,'') FROM asset_intercept_rules WHERE enabled = TRUE ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
+	out, err := appendBlockRules(nil, rows)
+	if err != nil {
+		return nil, err
+	}
+	if taskID > 0 {
+		trows, err := q.Query(`SELECT id, enabled, kind, pattern, COALESCE(note,'') FROM task_intercept_rules WHERE task_id=$1 AND action='block' AND enabled = TRUE ORDER BY id`, taskID)
+		if err != nil {
+			return nil, err
+		}
+		out, err = appendBlockRules(out, trows)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func appendBlockRules(out []AssetInterceptRule, rows *sql.Rows) ([]AssetInterceptRule, error) {
 	for rows.Next() {
 		var r AssetInterceptRule
 		if err := rows.Scan(&r.ID, &r.Enabled, &r.Kind, &r.Pattern, &r.Note); err != nil {
@@ -186,27 +203,6 @@ func loadTaskBlockRules(q scopeQuerier, taskID int64) ([]AssetInterceptRule, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
-	}
-	if taskID > 0 {
-		trows, err := q.Query(`SELECT id, enabled, kind, pattern, COALESCE(note,'') FROM task_intercept_rules WHERE task_id=$1 AND action='block' AND enabled = TRUE ORDER BY id`, taskID)
-		if err != nil {
-			return nil, err
-		}
-		for trows.Next() {
-			var r AssetInterceptRule
-			if err := trows.Scan(&r.ID, &r.Enabled, &r.Kind, &r.Pattern, &r.Note); err != nil {
-				trows.Close()
-				return nil, err
-			}
-			out = append(out, r)
-		}
-		if err := trows.Err(); err != nil {
-			trows.Close()
-			return nil, err
-		}
-		if err := trows.Close(); err != nil {
-			return nil, err
-		}
 	}
 	return out, nil
 }
@@ -703,11 +699,16 @@ func promoteTargetForTurboTx(tx *sql.Tx, taskID int64, t *InterceptTarget) error
 // 'manual' and 'auto' provenance and setting 'turbo' on agent rows), skipping
 // any row covered by hard-deny ranges or active asset block rules and any row
 // outside the scope the operator approved.
-func promoteTaskScopeForTurboTx(tx *sql.Tx, taskID int64) error {
+func promoteTaskScopeForTurboTx(tx scopeQuerier, taskID int64) error {
 	if taskID <= 0 {
 		return nil
 	}
-	if err := lockTaskScopeDecisions(context.Background(), tx, taskID); err != nil {
+	// Serialize scope-decision promotion with concurrent scope edits, exactly as
+	// lockTaskScopeDecisions does. It is taken through the scopeQuerier rather
+	// than that helper (which needs a *sql.Tx) so a taskCreationTx still binds
+	// the request deadline to the lock wait, cancelling a blocked statement
+	// instead of letting it hang.
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1::int4, ($2::bigint % 2147483647)::int4)`, taskScopeTurboLockClass, taskID); err != nil {
 		return err
 	}
 	blockRules, err := loadTaskBlockRules(tx, taskID)

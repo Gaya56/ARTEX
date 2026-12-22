@@ -34,6 +34,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/oob"
 	"github.com/Autumn-27/artex/traffic/rewrite"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
@@ -307,9 +308,21 @@ type Traffic struct {
 	flowTasks        sync.Map // flowKey -> flowAttribution
 	flowStarts       sync.Map // flowKey -> time.Time
 	fingerprintFlows sync.Map // flowKey -> *upstreamRoute
+	// fingerprintReqs keeps the context of the request a fingerprint client
+	// connection has in flight, and originClosed the client connections whose
+	// upstream connection closed while that request was still live. fpMu
+	// serializes updates against connClosed so an upstream-close mark cannot be
+	// recreated after connection cleanup.
+	fpMu            sync.Mutex
+	fingerprintReqs sync.Map // ClientConn.Id -> context.Context
+	originClosed    sync.Map // ClientConn.Id -> struct{}
 	// captureToken authenticates the capture marker of a sandbox egress
 	// proxy (CaptureToken).
 	captureToken string
+	// oob, when set, correlates active task OOB tokens found in outgoing
+	// request URL/headers/body with the recorded exchange id and contributes
+	// callback signals to passive scans.
+	oob atomic.Pointer[oob.Store]
 	// taskAuthKey signs per-task local attribution credentials (TaskProxyURL),
 	// kept distinct from captureToken so local Bash cannot forge artex-capture
 	// chains or another task's task_id.
@@ -889,6 +902,10 @@ type sink struct {
 	bypass  sync.Map // flowKey of a replay flow bypassing rewrite rules -> struct{}
 }
 
+// errOriginClosed stands in for the cancellation a fingerprint request gets when
+// the origin closed its connection without an answer (upstreamClosed).
+var errOriginClosed = fmt.Errorf("target closed the connection before it answered: %w", io.ErrUnexpectedEOF)
+
 // reportFingerprintOriginFailure preserves a transport failure that
 // go-mitmproxy will turn into its own 502. The fingerprint caller can then
 // distinguish that synthetic response from a real 502 returned by the origin.
@@ -902,6 +919,16 @@ func (t *Traffic) reportFingerprintOriginFailure(f *mproxy.Flow, err error) bool
 		return false
 	}
 	route := v.(*upstreamRoute)
+	if errors.Is(err, context.Canceled) {
+		if c := flowClientConn(f); c != nil {
+			t.fpMu.Lock()
+			_, closed := t.originClosed.Load(c.Id)
+			t.fpMu.Unlock()
+			if closed {
+				err = errOriginClosed
+			}
+		}
+	}
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && route.reportOriginFailure != nil {
 		route.reportOriginFailure(err)
 	}
@@ -1086,7 +1113,7 @@ func (t *Traffic) recordViewsWithCall(rq requestView, rs responseView, lines []r
 			g.observeRecorded(id, taskID, callToken, rq, rs, durationMs)
 		}
 	}
-	t.observeWithGen(id, taskID, rq, rs, lines, durationMs, causalGen)
+	t.observeForIntent(id, taskID, t.bashLoopGuardIfSet().IntentOf(taskID, callToken), rq, rs, lines, durationMs, causalGen)
 }
 
 // writeViews returns the full-text job of the exchange, nil when there is
@@ -3027,6 +3054,36 @@ func (t *Traffic) legacyBlobRefs(refs map[string]struct{}) error {
 	})
 }
 
+// Recorded rows historically store URL.Hostname() (without the port),
+// so constrain the original URL authority as a compatibility fallback.
+// New and old captures therefore share the same search contract.
+func authorityFilter(col, hostName, port string) (string, []any) {
+	authority := net.JoinHostPort(hostName, port)
+	var prefixes []string
+	// Anchored per scheme, so a URL quoted in the query string (an
+	// open-redirect or SSRF probe) can't match.
+	for _, scheme := range []string{"http", "https", "ws", "wss"} {
+		prefixes = append(prefixes, scheme+"://"+authority)
+	}
+	// Clients leave a default port out of the Host header, so a capture
+	// of https://host:443 is recorded as https://host, and a WebSocket
+	// over it as wss://host.
+	bare := strings.TrimSuffix(authority, ":"+port)
+	switch port {
+	case "80":
+		prefixes = append(prefixes, "http://"+bare, "ws://"+bare)
+	case "443":
+		prefixes = append(prefixes, "https://"+bare, "wss://"+bare)
+	}
+	var conds []string
+	var args []any
+	for _, p := range prefixes {
+		conds = append(conds, col+` LIKE ? OR `+col+` LIKE ? OR `+col+` LIKE ?`)
+		args = append(args, p+"/%", p+"?%", p)
+	}
+	return `(` + strings.Join(conds, ` OR `) + `)`, args
+}
+
 // query returns one page of exchange metadata filtered by host and/or a url
 // substring. Default page size is intentionally small (3) to keep tool results
 // lightweight and capped at 10; page is 0-based (page*limit offset).
@@ -3058,32 +3115,9 @@ func (t *Traffic) queryForTasks(host, contains, bodyContains string, page, limit
 		q += ` AND lower(host)=?`
 		args = append(args, hostName)
 		if port != "" {
-			// Recorded rows historically store URL.Hostname() (without the port),
-			// so constrain the original URL authority as a compatibility fallback.
-			// New and old captures therefore share the same search contract.
-			authority := net.JoinHostPort(hostName, port)
-			var prefixes []string
-			// Anchored per scheme, so a URL quoted in the query string (an
-			// open-redirect or SSRF probe) can't match.
-			for _, scheme := range []string{"http", "https", "ws", "wss"} {
-				prefixes = append(prefixes, scheme+"://"+authority)
-			}
-			// Clients leave a default port out of the Host header, so a capture
-			// of https://host:443 is recorded as https://host, and a WebSocket
-			// over it as wss://host.
-			bare := strings.TrimSuffix(authority, ":"+port)
-			switch port {
-			case "80":
-				prefixes = append(prefixes, "http://"+bare, "ws://"+bare)
-			case "443":
-				prefixes = append(prefixes, "https://"+bare, "wss://"+bare)
-			}
-			var conds []string
-			for _, p := range prefixes {
-				conds = append(conds, `url LIKE ? OR url LIKE ? OR url LIKE ?`)
-				args = append(args, p+"/%", p+"?%", p)
-			}
-			q += ` AND (` + strings.Join(conds, ` OR `) + `)`
+			cond, condArgs := authorityFilter("url", hostName, port)
+			q += ` AND ` + cond
+			args = append(args, condArgs...)
 		}
 	}
 	if contains != "" {
