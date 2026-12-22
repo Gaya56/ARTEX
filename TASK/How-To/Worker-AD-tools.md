@@ -169,6 +169,28 @@ ORDER BY a.id;
   Docker build does not prove an executable or PoC exists inside the image.
 - **`/tmp` and `/home/exec` are the only writable paths** in a running worker
   (tmpfs); anything a tool writes at runtime must go there.
+- **Tools that write next to their own script break on the read-only rootfs.**
+  `jwt_tool` saves its `.ini`/logs in its script directory. Installing it under
+  `/opt` (read-only at runtime) would make it fail mid-run. Fix: a wrapper copies
+  `jwt_tool.py` into `$HOME/.jwt_tool` (writable tmpfs) on first use and runs it
+  from there. Same idea for any self-writing tool.
+
+## HTB box CLI tools (non-AD)
+
+Added alongside the AD suite for web/greybox boxes (Bolt, CyberMonday, etc.):
+
+| Tool | Install | Use |
+|---|---|---|
+| `sqlite3`, `mysql` (MariaDB client), `john`, `wfuzz` | apt | read leaked DBs, crack hashes, web fuzzing |
+| `git`, `nc` | apt (base layer) | `.git` work, manual protocol talk |
+| `git-dumper`, `jwt_tool` | `/opt/pentest` venv + wrappers | reconstruct a leaked `.git` tree; tamper/re-sign JWTs |
+
+`hashcat`, `nmap`, `ffuf`, `curl`, `python3`, `ssh` were already present.
+`docker`/`dive` and `chisel` are intentionally **not** added: image-layer analysis
+is done host-side, and the worker's inbound-isolated network can't pivot (use
+command execution instead). All binaries are root-owned `0755` and outside
+`/app/skills`, so the exec user (uid 10001) can run them and the skill-isolation
+self-test is unaffected.
 
 ## Verified fresh-image smoke test
 

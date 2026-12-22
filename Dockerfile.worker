@@ -145,6 +145,44 @@ RUN chmod 0755 /usr/local/bin/ffuf
 COPY wordlists/ /opt/wordlists/
 RUN chmod -R a+rX /opt/wordlists
 
+# HTB box CLI toolset (apt): SQLite reader, John the Ripper, MariaDB/MySQL
+# client, and wfuzz. git + netcat-openbsd are already installed in the base
+# apt layer above. john lives in /usr/sbin, so it is symlinked onto the exec
+# user's PATH (/usr/local/bin precedes /usr/bin:/usr/sbin); a mysql alias is
+# ensured for walkthroughs that invoke `mysql`. All binaries are root-owned and
+# world-executable so agent commands (uid 10001) run them without extra grants.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      sqlite3 john mariadb-client wfuzz; \
+    rm -rf /var/lib/apt/lists/*; \
+    ln -sf /usr/sbin/john /usr/local/bin/john; \
+    if ! command -v mysql >/dev/null 2>&1; then ln -sf "$(command -v mariadb)" /usr/local/bin/mysql; fi; \
+    sqlite3 --version; wfuzz --version; mysql --version; test -x /usr/local/bin/john
+
+# HTB box Python toolset in an isolated venv: git-dumper (reconstruct a leaked
+# .git tree) and jwt_tool (inspect / tamper / re-sign JWTs). git-dumper is a
+# console script symlinked onto PATH; jwt_tool is a repo run through a small
+# wrapper. The venv and repo are root-owned a+rX: agents can execute but not
+# modify them. jwt_tool writes its config/logs to the current working dir, which
+# for an agent is its writable /workspace, so no world-writable tool dir is needed.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends python3-venv; \
+    python3 -m venv /opt/pentest; \
+    /opt/pentest/bin/pip install --no-cache-dir --upgrade pip wheel; \
+    /opt/pentest/bin/pip install --no-cache-dir git-dumper; \
+    git clone -q --depth 1 https://github.com/ticarpi/jwt_tool /opt/jwt_tool; \
+    /opt/pentest/bin/pip install --no-cache-dir -r /opt/jwt_tool/requirements.txt; \
+    rm -rf /var/lib/apt/lists/*; \
+    ln -sf /opt/pentest/bin/git-dumper /usr/local/bin/git-dumper; \
+    printf '#!/bin/sh\nd="${JWT_TOOL_HOME:-${HOME:-/tmp}/.jwt_tool}"\nmkdir -p "$d"\n[ -f "$d/jwt_tool.py" ] || cp /opt/jwt_tool/jwt_tool.py "$d/jwt_tool.py"\nexec /opt/pentest/bin/python "$d/jwt_tool.py" "$@"\n' > /usr/local/bin/jwt_tool; \
+    chmod 0755 /usr/local/bin/jwt_tool; \
+    chmod -R a+rX /opt/pentest /opt/jwt_tool; \
+    /usr/local/bin/git-dumper --help >/dev/null; \
+    HOME=/tmp/jwtbuild /usr/local/bin/jwt_tool --help >/dev/null; \
+    rm -rf /tmp/jwtbuild
+
 # Panel's default skill dir, so ${SKILL_DIR} paths resolve for Bash run here.
 COPY skills/ /app/skills/
 RUN chmod -R a+rX /app/skills
@@ -271,6 +309,16 @@ RUN set -eux; \
     apt-get purge -y python3-dev build-essential libffi-dev libssl-dev git unzip; \
     rm -rf /var/lib/apt/lists/*; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
+
+# Reinstall git into the final image. The AD build layer above purges git as a
+# build-only dependency, but the runtime needs it: git-dumper shells out to git
+# to rebuild a leaked .git tree, and manual .git exfil uses it directly.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends git; \
+    apt-mark manual git; \
+    rm -rf /var/lib/apt/lists/*; \
+    command -v git
 
 # pch: run any tool through the task egress proxy (templates proxychains from ALL_PROXY).
 COPY scripts/pch /usr/local/bin/pch

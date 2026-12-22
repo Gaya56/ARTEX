@@ -19,6 +19,10 @@ This is the live capability reference for the current Codespace. Verify after re
 | Impacket | `addcomputer.py`, `rbcd.py`, `getST.py`, `mssqlclient.py`, `secretsdump.py`, `getTGT.py`, `GetUserSPNs.py` | Worker shell, `/opt/ad/bin`; use `pch` where proxy routing is required |
 | BloodHound | `bloodhound-python` | Worker shell via `pch` |
 | Kerberos | `kerbrute`, Impacket Kerberos executables | Worker shell; use `pch` where required |
+| Web fuzzing | `ffuf`, `wfuzz` | Worker shell; HTTP routes through the task proxy |
+| Databases | `sqlite3`, `mysql` (MariaDB client) | Worker shell; read leaked SQLite files, query MySQL/MariaDB |
+| Password cracking | `hashcat`, `john` | Worker shell; offline hash cracking (write pot/session under `$HOME`) |
+| Git / JWT | `git`, `git-dumper`, `jwt_tool` | Worker shell; reconstruct a leaked `.git` tree, tamper/re-sign JWTs. `jwt_tool` runs from a per-task writable copy under `$HOME` (read-only rootfs) |
 | Memory analysis | `volatility3`, `vol` | Worker shell |
 | Archives | `7z`, `7za`, `7zr` | Worker shell |
 | Windows execution | `RunasCs.exe` | Upload and execute on the Windows target; do not run inside Linux |
@@ -34,7 +38,19 @@ vol          /opt/ad/bin/vol
 7z           /usr/bin/7z
 nxc          /opt/ad/bin/nxc
 pch          /usr/local/bin/pch
+wfuzz        /usr/bin/wfuzz
+sqlite3      /usr/bin/sqlite3
+mysql        /usr/bin/mysql (MariaDB client)
+john         /usr/local/bin/john -> /usr/sbin/john
+hashcat      /usr/bin/hashcat
+git          /usr/bin/git
+git-dumper   /usr/local/bin/git-dumper -> /opt/pentest venv
+jwt_tool     /usr/local/bin/jwt_tool (wrapper -> /opt/pentest venv)
 ```
+
+All added tools are root-owned and `0755` (world-executable), so agent commands
+(uid 10001) run them without extra grants; none are placed under `/app/skills`,
+so the panel's skill-isolation self-test is unaffected.
 
 ## Skills mounted live
 
@@ -109,7 +125,7 @@ cd /workspaces/ARTEX
 docker compose --profile build-only build artex-worker
 
 docker run --rm artex-worker:local sh -c '
-for c in nxc addcomputer.py rbcd.py getST.py mssqlclient.py smbclient ldapsearch bloodhound-python secretsdump.py kerbrute pch volatility3 vol 7z 7za 7zr RunasCs.exe; do
+for c in nxc addcomputer.py rbcd.py getST.py mssqlclient.py smbclient ldapsearch bloodhound-python secretsdump.py kerbrute pch volatility3 vol 7z 7za 7zr RunasCs.exe nmap ffuf wfuzz sqlite3 mysql john hashcat git git-dumper jwt_tool nc; do
   command -v "$c" >/dev/null 2>&1 && echo "OK $c" || echo "MISSING $c"
 done
 '
