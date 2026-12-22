@@ -9,7 +9,7 @@ Learned Dec 16, 2026 on HTB "Analysis".
 |---|---|---|
 | 1 | Codespace terminal | `sudo openvpn --config ~/htb/htb.ovpn --daemon htbvpn --log ~/htb/openvpn.log --writepid ~/htb/openvpn.pid` |
 | 2 | Codespace terminal | `ip addr show tun0`: you should see a 10.10.x.x address |
-| 3 | Codespace terminal | `docker compose -f docker-compose.yml -f docker-compose.desktop.yml -f docker-compose.orbstack.yml up -d` (always all 3 files) |
+| 3 | Codespace terminal | `docker compose -f docker-compose.yml -f docker-compose.orbstack.yml up -d` (Codespace: 2 files, **no** `desktop.yml`) |
 | 4 | HTB site | Check the box IP. It changes when the box respawns, so put the new IP in the Goal |
 
 ## After Create
@@ -28,5 +28,6 @@ Learned Dec 16, 2026 on HTB "Analysis".
 - **Empty Test scope = no network.** Turbo approves requests, but it never opens the network. Only an approved Test scope entry does.
 - **Turbo can add scope itself.** A Turbo row like `analysis.htb` is fine.
 - **"allow" only means the proxy let it out.** The real answers show in Sessions.
-- **Error `chdir to /workspace/i<N>` (exit 127)** means the runner and server are using different storage. Fix: add `COMPOSE_PROJECT_NAME=artex` to `.env`, run the stack with the 3 compose files above, and remove the old `artex-worker-1` container. Do the fix in the Codespace with Claude Code, not in the UI.
+- **Error `chdir to /workspace/i<N>` (exit 127)** means the runner and server are using different storage. Fix: add `COMPOSE_PROJECT_NAME=artex` to `.env`, run the stack with the 2 compose files above, and remove the old `artex-worker-1` container. Do the fix in the Codespace with Claude Code, not in the UI.
 - **The IP changed or the run is messy?** Delete or archive the task and recreate it. Don't patch it.
+- **Never add `docker-compose.desktop.yml` in a Codespace.** It's Docker-Desktop-only and swaps the host binds (`./data`, `./keys`, `./skills`) for empty named volumes, which recreates the app container onto empty keys/skills and crash-loops it (fail-closed self-test). The Codespace uses host binds: `docker-compose.yml` + `docker-compose.orbstack.yml` only. (Data isn't lost — it stays in `./data`, `./keys`, `artex_pgdata` — but the app won't start until you drop `desktop.yml` and recreate.)
