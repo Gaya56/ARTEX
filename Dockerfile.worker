@@ -347,7 +347,7 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends zstd libgomp1 libgmp10 libbz2-1.0; \
     rm -rf /var/lib/apt/lists/*; \
-    chmod -R a+rX /opt/john-jumbo; \
+    chmod -R a+rX,go-w /opt/john-jumbo; \
     for b in /opt/john-jumbo/run/*2john; do ln -sf "$b" /usr/local/bin/"$(basename "$b")"; done; \
     chmod 0644 /opt/wordlists/rockyou.txt; \
     if ldd /opt/john-jumbo/run/gpg2john | grep -qi 'not found'; then echo 'gpg2john missing shared libs'; exit 1; fi; \
