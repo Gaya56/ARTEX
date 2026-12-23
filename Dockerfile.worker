@@ -49,6 +49,23 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
  && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/adb ./cmd/artex-adb \
  && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-android-surface ./cmd/artex-android-surface
 
+# John the Ripper "jumbo" build, pinned to a bleeding-jumbo commit, for the
+# *2john helpers (gpg2john, etc.) the stock Debian john package does not ship.
+# Only the compiled run/ tools are copied into the final image; stock john stays.
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS john-build
+ARG JOHN_JUMBO_COMMIT=669fa387858837261ec03187f99ac087f5c8ea45
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates git build-essential libssl-dev zlib1g-dev libbz2-dev \
+      libgmp-dev libpcap-dev pkg-config; \
+    git clone https://github.com/openwall/john /tmp/john; \
+    git -C /tmp/john checkout -q "${JOHN_JUMBO_COMMIT}"; \
+    cd /tmp/john/src; \
+    ./configure; \
+    make -s -j"$(nproc)"; \
+    test -x /tmp/john/run/gpg2john
+
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 ARG TARGETARCH
 # Keep these version/checksum values in sync with Dockerfile.mcp-rea; the
@@ -319,6 +336,23 @@ RUN set -eux; \
     apt-mark manual git; \
     rm -rf /var/lib/apt/lists/*; \
     command -v git
+
+# John-jumbo *2john helpers (gpg2john, etc.) from the pinned build stage, plus
+# their runtime libs and zstd (some image layers are zstd-compressed). Stock john
+# 1.9.0 stays as `john`; only the *2john tools are exposed on PATH. Also make
+# rockyou world-readable: it is extracted above with the tarball's 0600 uid-1000
+# perms, which the exec user (uid 10001) cannot read for cracking.
+COPY --from=john-build /tmp/john/run /opt/john-jumbo/run
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends zstd libgomp1 libgmp10 libbz2-1.0; \
+    rm -rf /var/lib/apt/lists/*; \
+    chmod -R a+rX /opt/john-jumbo; \
+    for b in /opt/john-jumbo/run/*2john; do ln -sf "$b" /usr/local/bin/"$(basename "$b")"; done; \
+    chmod 0644 /opt/wordlists/rockyou.txt; \
+    if ldd /opt/john-jumbo/run/gpg2john | grep -qi 'not found'; then echo 'gpg2john missing shared libs'; exit 1; fi; \
+    command -v gpg2john; command -v zstd; \
+    head -c 16 /opt/wordlists/rockyou.txt >/dev/null
 
 # pch: run any tool through the task egress proxy (templates proxychains from ALL_PROXY).
 COPY scripts/pch /usr/local/bin/pch
