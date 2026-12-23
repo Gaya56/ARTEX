@@ -21,7 +21,8 @@ This is the live capability reference for the current Codespace. Verify after re
 | Kerberos | `kerbrute`, Impacket Kerberos executables | Worker shell; use `pch` where required |
 | Web fuzzing | `ffuf`, `wfuzz` | Worker shell; HTTP routes through the task proxy |
 | Databases | `sqlite3`, `mysql` (MariaDB client) | Worker shell; read leaked SQLite files, query MySQL/MariaDB |
-| Password cracking | `hashcat`, `john` | Worker shell; offline hash cracking (write pot/session under `$HOME`) |
+| Password cracking | `hashcat`, `john`, `gpg2john` (+ other `*2john`) | Worker shell; offline hash cracking. `rockyou.txt` is readable at `/opt/wordlists/rockyou.txt`. `gpg2john` is from john-jumbo; stock `john` 1.9.0 stays as `john` |
+| Archives | `zstd` (plus `tar`, `gzip`, `xz`) | Worker shell; unpack a saved `image.tar` and its layers by hand |
 | Git / JWT | `git`, `git-dumper`, `jwt_tool` | Worker shell; reconstruct a leaked `.git` tree, tamper/re-sign JWTs. `jwt_tool` runs from a per-task writable copy under `$HOME` (read-only rootfs) |
 | Memory analysis | `volatility3`, `vol` | Worker shell |
 | Archives | `7z`, `7za`, `7zr` | Worker shell |
@@ -43,6 +44,9 @@ sqlite3      /usr/bin/sqlite3
 mysql        /usr/bin/mysql (MariaDB client)
 john         /usr/local/bin/john -> /usr/sbin/john
 hashcat      /usr/bin/hashcat
+gpg2john     /usr/local/bin/gpg2john -> /opt/john-jumbo/run (stock john unchanged)
+zstd         /usr/bin/zstd
+rockyou      /opt/wordlists/rockyou.txt (0644, readable by uid 10001)
 git          /usr/bin/git
 git-dumper   /usr/local/bin/git-dumper -> /opt/pentest venv
 jwt_tool     /usr/local/bin/jwt_tool (wrapper -> /opt/pentest venv)
@@ -125,7 +129,7 @@ cd /workspaces/ARTEX
 docker compose --profile build-only build artex-worker
 
 docker run --rm artex-worker:local sh -c '
-for c in nxc addcomputer.py rbcd.py getST.py mssqlclient.py smbclient ldapsearch bloodhound-python secretsdump.py kerbrute pch volatility3 vol 7z 7za 7zr RunasCs.exe nmap ffuf wfuzz sqlite3 mysql john hashcat git git-dumper jwt_tool nc; do
+for c in nxc addcomputer.py rbcd.py getST.py mssqlclient.py smbclient ldapsearch bloodhound-python secretsdump.py kerbrute pch volatility3 vol 7z 7za 7zr RunasCs.exe nmap ffuf wfuzz sqlite3 mysql john hashcat git git-dumper jwt_tool nc gpg2john zstd; do
   command -v "$c" >/dev/null 2>&1 && echo "OK $c" || echo "MISSING $c"
 done
 '
