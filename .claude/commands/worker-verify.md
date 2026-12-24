@@ -10,7 +10,7 @@ assume a uid — print it first. Inventory source of truth: `TASK/Tools-and-Agen
 2. **Tool inventory** (as that user): one command, report found/missing —
    ```
    docker run --rm -u 10001:10001 artex-worker:local bash -lc '
-     for c in nmap ffuf wfuzz curl python3 sqlite3 john hashcat ssh mysql git git-dumper \
+     for c in nmap ffuf wfuzz curl python3 sqlite3 john hashcat crack ssh mysql git git-dumper \
               jwt_tool nc chisel gpg2john zstd; do
        printf "%-12s %s\n" "$c" "$(command -v "$c" 2>/dev/null || echo MISSING)"; done'
    ```

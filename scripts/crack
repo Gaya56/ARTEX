@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""crack - default no-GPU password cracker for the ARTEX worker.
+
+A plain python3 + hashlib loop over a wordlist (rockyou by default). Needs no
+OpenCL (hashcat finds no GPU/CPU device in the worker) and no per-format john
+build, so it is the dependable default when hashcat can't run. It understands:
+
+  - Werkzeug hashes:  pbkdf2:<h>:<iter>$salt$hex , scrypt:<n>:<r>:<p>$salt$hex ,
+                      <method>$salt$hex (salted HMAC, e.g. sha256$..$..),
+                      <method>$$hex (empty salt -> plain hashlib), plain$$pw
+  - Raw digests:      md5 / sha1 / sha256 / sha512 (auto by hex length), with
+                      optional --salt and --mode prefix|suffix|hmac
+
+Usage:
+  crack '<hash>' [-w WORDLIST]
+  crack --hash-file hashes.txt [-w WORDLIST]
+  crack '<hex>' --algo sha256 [--salt S --mode prefix|suffix|hmac]
+  crack --selftest
+
+Prints '<hash>:<password>' for each cracked hash. Exit 0 if any cracked, else 1.
+
+shortcut: candidate passwords are hashed as their raw wordlist bytes (UTF-8 for
+ASCII, which covers rockyou's usual hits); a non-ASCII password whose stored form
+used a different encoding may be missed. Upgrade: re-encode via str if needed.
+shortcut: pbkdf2/scrypt are deliberately slow per candidate, so a full 14M-line
+rockyou sweep is impractical; it finds common passwords (early in the list) fast.
+"""
+import argparse
+import hashlib
+import hmac
+import os
+import sys
+
+DEFAULT_WORDLIST = os.path.join(os.environ.get("WORDLISTS_DIR", "/opt/wordlists"), "rockyou.txt")
+RAW_BY_LEN = {32: "md5", 40: "sha1", 64: "sha256", 128: "sha512"}
+
+
+def _hexdigest(algo, data):
+    return hashlib.new(algo, data).hexdigest()
+
+
+def werkzeug_verifier(h):
+    """Return verify(pw_bytes)->bool for a Werkzeug-style hash, else None."""
+    if h.count("$") < 2:
+        return None
+    method, salt, digest = h.split("$", 2)
+    salt_b = salt.encode("utf-8")
+    digest = digest.strip().lower()
+
+    if method == "plain":
+        return lambda pw: pw.decode("utf-8", "replace") == digest
+
+    if method.startswith("pbkdf2:"):
+        parts = method.split(":")
+        hsh = parts[1]
+        iters = int(parts[2]) if len(parts) > 2 and parts[2] else 260000
+        try:
+            hashlib.new(hsh)
+        except Exception:
+            return None
+        return lambda pw: hashlib.pbkdf2_hmac(hsh, pw, salt_b, iters).hex() == digest
+
+    if method.startswith("scrypt:"):
+        try:
+            _, n, r, p = method.split(":")
+            n, r, p = int(n), int(r), int(p)
+        except Exception:
+            return None
+        maxmem = 132 * n * r * p + (1 << 20)
+
+        def v(pw):
+            try:
+                return hashlib.scrypt(pw, salt=salt_b, n=n, r=r, p=p, dklen=64, maxmem=maxmem).hex() == digest
+            except ValueError:
+                return False
+        return v
+
+    try:
+        hashlib.new(method)
+    except Exception:
+        return None
+    if salt == "":
+        return lambda pw: _hexdigest(method, pw) == digest
+    return lambda pw: hmac.new(salt_b, pw, method).hexdigest() == digest
+
+
+def raw_verifier(h, algo=None, salt=None, mode="prefix"):
+    h = h.strip().lower()
+    if algo:
+        algos = [algo]
+    elif len(h) in RAW_BY_LEN:
+        algos = [RAW_BY_LEN[len(h)]]
+    else:
+        return None
+    salt_b = salt.encode("utf-8") if salt is not None else None
+
+    def v(pw):
+        for a in algos:
+            if salt_b is None:
+                if _hexdigest(a, pw) == h:
+                    return True
+            elif mode == "prefix":
+                if _hexdigest(a, salt_b + pw) == h:
+                    return True
+            elif mode == "suffix":
+                if _hexdigest(a, pw + salt_b) == h:
+                    return True
+            elif mode == "hmac":
+                if hmac.new(salt_b, pw, a).hexdigest() == h:
+                    return True
+        return False
+    return v
+
+
+def build_verifier(h, algo, salt, mode):
+    if algo or salt is not None:
+        return raw_verifier(h, algo, salt, mode)
+    return werkzeug_verifier(h) or raw_verifier(h)
+
+
+def crack_one(verify, wordlist):
+    with open(wordlist, "rb") as f:
+        for line in f:
+            pw = line.rstrip(b"\r\n")
+            if verify(pw):
+                return pw.decode("utf-8", "replace")
+    return None
+
+
+def selftest():
+    pw = b"password123"
+    salt = "abc12345"
+    cases = {
+        "pbkdf2": f"pbkdf2:sha256:10000${salt}$" + hashlib.pbkdf2_hmac("sha256", pw, salt.encode(), 10000).hex(),
+        "hmac": f"sha256${salt}$" + hmac.new(salt.encode(), pw, "sha256").hexdigest(),
+        "plainhash": f"sha256$$" + hashlib.sha256(pw).hexdigest(),
+        "raw": hashlib.sha256(pw).hexdigest(),
+    }
+    n, r, p = 16384, 8, 1
+    ds = hashlib.scrypt(pw, salt=salt.encode(), n=n, r=r, p=p, dklen=64, maxmem=132 * n * r * p + (1 << 20)).hex()
+    cases["scrypt"] = f"scrypt:{n}:{r}:{p}${salt}${ds}"
+    tiny = [b"nope", b"password123", b"zzz"]
+    for label, h in cases.items():
+        v = build_verifier(h, None, None, "prefix")
+        assert v is not None, f"no verifier for {label}"
+        assert any(v(w) for w in tiny), f"selftest failed: {label}"
+    print("crack selftest OK (pbkdf2, scrypt, hmac, plainhash, raw)")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="crack", description="python3+hashlib wordlist cracker (Werkzeug + raw hashes)")
+    ap.add_argument("hash", nargs="?", help="a single hash to crack")
+    ap.add_argument("-w", "--wordlist", default=DEFAULT_WORDLIST, help="wordlist (default: rockyou)")
+    ap.add_argument("--hash-file", help="file of hashes, one per line")
+    ap.add_argument("--algo", help="force raw algo: md5|sha1|sha256|sha512")
+    ap.add_argument("--salt", help="salt for raw/custom hashes")
+    ap.add_argument("--mode", default="prefix", choices=["prefix", "suffix", "hmac"], help="raw salted mode")
+    ap.add_argument("--selftest", action="store_true", help="self-check the verifiers and exit")
+    args = ap.parse_args()
+
+    if args.selftest:
+        return selftest()
+
+    hashes = []
+    if args.hash:
+        hashes.append(args.hash.strip())
+    if args.hash_file:
+        with open(args.hash_file, "r", encoding="utf-8", errors="replace") as f:
+            hashes += [ln.strip() for ln in f if ln.strip()]
+    if not hashes:
+        ap.error("give a hash, --hash-file, or --selftest")
+    if not os.path.exists(args.wordlist):
+        sys.exit(f"wordlist not found: {args.wordlist}")
+
+    any_cracked = False
+    for h in hashes:
+        verify = build_verifier(h, args.algo, args.salt, args.mode)
+        if verify is None:
+            print(f"{h}:<unrecognized hash format>", file=sys.stderr)
+            continue
+        found = crack_one(verify, args.wordlist)
+        if found is not None:
+            print(f"{h}:{found}")
+            any_cracked = True
+        else:
+            print(f"{h}:<not found>", file=sys.stderr)
+    return 0 if any_cracked else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
