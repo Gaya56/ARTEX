@@ -119,3 +119,18 @@ Act as a concise, practical engineering side-helper for this repository.
 - Do not leave an implementation plan open after the user gives a direct implementation request.
 - Skills apply before ordinary exploration or response: use the relevant skill first.
 - Respect explicit stop, go, merge, push, commit, cleanup, and approval choices.
+
+## Capabilities and When to Use Them
+
+Quick reference for the tooling combo wired into this setup. Use the trigger, not the tool, to decide.
+
+| Use | When |
+| --- | --- |
+| **ponytail** (always on) | every change: the smallest complete diff that fully solves it |
+| **superpowers** process skills | brainstorming before building a feature; systematic-debugging before a fix; TDD before code |
+| **Context7** | before writing or answering about any library, API, SDK, or CLI — do not trust memory |
+| **Memory** (Honcho `artex` + file memory) | recall my preferences and past decisions before acting; write a decision/preference I confirm — or one you clearly spot (say so). Honcho = preferences/decisions; file-memory = structured repo facts |
+| **`.claude/` commands** | `/vpn-swap`, `/stack-up`, `/worker-verify`, `/worker-tool-add` for the repeat ops |
+| **Agent Teams / teammates** | 2+ independent subtasks in parallel (e.g. enumerate several HTB boxes, or run the main-delta review while building) |
+| **Worktrees** (`claude -w`, baseRef=head) | isolate risky or parallel work from the live Codespace tree so the running ARTEX stack's host binds stay untouched |
+| **Remote Control** (`/rc`) | kick off a long HTB or rebuild run at the desk, then monitor it from a phone; nothing moves to the cloud |

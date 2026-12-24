@@ -30,8 +30,12 @@ web/next-env.d.ts
 .DS_Store
 Thumbs.db
 
-# claude code local state
-.claude/
+# claude code local state (keep automation tracked, ignore local/session state)
+.claude/*
+!.claude/commands/
+!.claude/skills/
+!.claude/agents/
+!.claude/settings.json
 
 # binaries built at the repository root
 /artex
