@@ -372,6 +372,23 @@ RUN set -eux; \
 COPY scripts/crack /usr/local/bin/crack
 RUN chmod 0755 /usr/local/bin/crack && crack --selftest
 
+# h2cSmuggler (BishopFox): HTTP/2 cleartext (h2c) smuggling client to reach an
+# h2c back-end behind an edge proxy that forwards Upgrade/Connection headers.
+# Single Python script + the `h2` library, installed into the existing
+# /opt/pentest venv; the repo is pinned to a commit. Like the AD tools it has no
+# route of its own (raw socket, ignores HTTP_PROXY), so run it through `pch` to
+# reach a scoped target:  pch h2csmuggler -x https://target/ --test
+# Root-owned a+rX so uid 10001 can execute but not modify it.
+ARG H2CSMUGGLER_COMMIT=7ea573a9b13bfce6d0f5d4a96a82e637a9dafe2e
+RUN set -eux; \
+    /opt/pentest/bin/pip install --no-cache-dir "h2==4.1.0"; \
+    git clone -q https://github.com/BishopFox/h2csmuggler /opt/h2csmuggler; \
+    git -C /opt/h2csmuggler checkout -q "${H2CSMUGGLER_COMMIT}"; \
+    printf '#!/bin/sh\nexec /opt/pentest/bin/python /opt/h2csmuggler/h2csmuggler.py "$@"\n' > /usr/local/bin/h2csmuggler; \
+    chmod 0755 /usr/local/bin/h2csmuggler; \
+    chmod -R a+rX,go-w /opt/pentest /opt/h2csmuggler; \
+    h2csmuggler --help >/dev/null
+
 # pch: run any tool through the task egress proxy (templates proxychains from ALL_PROXY).
 COPY scripts/pch /usr/local/bin/pch
 RUN chmod 0755 /usr/local/bin/pch
