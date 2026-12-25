@@ -134,3 +134,16 @@ Recreate from `:rollback-pre-merge` images with the orbstack overlay; restore po
 - **Task 3:** set `ARTEX_NOT_FOUND_STORM=off` in `.env` (keep `ARTEX_TARGET_BACKOFF` on — it only reacts to a 429 and caps pauses at 30s). Idle-tunnel-cutoff (#2176) and login-hold (#2110) off-switches **not found** — known-unknowns to confirm.
 - **Task 4:** rebuild worker / panel / runner / egress-proxy / mcp images + verify worker as uid 10001, incl. `h2csmuggler --help` (h2csmuggler was committed **unverified-by-build**; fix forward if the build fails).
 - **Task 5:** recreate the live stack — the one 8787 interruption.
+
+---
+
+**2026-12-25 (later) — GREEN LIGHT given (task paused in UI, turbo kept on); Tasks 3–5 executed; deploy LIVE and verified.**
+
+- **Task 3 (toggle):** `ARTEX_NOT_FOUND_STORM=off` appended to `.env` (now in effect in the recreated panel); `ARTEX_TARGET_BACKOFF` left default-on.
+- **Task 3b (backup):** fresh `pg_dump` → `backups/artex-db-20261225T002645Z.sql.gz` (12M) before recreate.
+- **Task 4 (build):** `docker compose build` of panel + runner + worker + egress-proxy — all Built; old images preserved as `:rollback-pre-merge`.
+- **Task 4b (worker verify):** `docker run --rm artex-worker:local` as **uid=10001(exec)** — all 18 tools OK incl. **`h2csmuggler --help` OK**, `crack selftest OK`, dns-subdomains 20000 lines, rockyou present, AD venv imports OK. h2csmuggler side-task **confirmed working as the worker user**.
+- **Task 5 (recreate):** `docker compose -f docker-compose.yml -f docker-compose.orbstack.yml up -d --no-build` (no `--remove-orphans`, to spare the paused task's per-task egress). Panel + runner recreated; postgres untouched (up 5h); `artex-data-init` ran idempotently.
+  - **⚠️ Caught by the isolation self-test (fail-closed, working as designed):** the merge's new skill files under `skills/` (`cloud-k8s-audit`, `ad-network-audit`, `electron-fuses`, `homoglyph`, `nuclei-scan`, `binary-security-review`, `api-recon/scripts/*`, …) were checked out **`rw-rw-rw-`** → panel crash-looped on `IsolationSelfTest` ("writable by others, bypassing skill approval"). **Fix:** `chmod -R go-w skills` (now `rw-r--r--`; `find skills -perm /022` clean; **no git mode change** since git only tracks owner-x). Restart → healthy. **Lesson: after any upstream merge, `chmod -R go-w skills` before recreating the panel.**
+- **Verification (all pass):** `/api/health` **200**; `docker compose ps` panel+runner+postgres healthy; panel env `ARTEX_SANDBOX=required` + `ARTEX_NOT_FOUND_STORM=off`, runner `ARTEX_LANDLOCK=enforce`; **all 5 tasks persisted** — Caption **id=5 paused=true, turbo=true, intact** (DB never recreated, named volumes + host binds preserved).
+- **Status: LIVE on the merged code. Operator may hit Resume.** Rollback (unused): `up -d` the `:rollback-pre-merge` images + restore the DB dump.
