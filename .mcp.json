@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "integrated-browser-mcp": {
+      "command": "node",
+      "args": ["${HOME}/.integrated-browser-mcp/mcp-server.mjs"]
+    }
+  }
+}

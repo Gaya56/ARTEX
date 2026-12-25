@@ -134,3 +134,13 @@ Quick reference for the tooling combo wired into this setup. Use the trigger, no
 | **Agent Teams / teammates** | 2+ independent subtasks in parallel (e.g. enumerate several HTB boxes, or run the main-delta review while building) |
 | **Worktrees** (`claude -w`, baseRef=head) | isolate risky or parallel work from the live Codespace tree so the running ARTEX stack's host binds stay untouched |
 | **Remote Control** (`/rc`) | kick off a long HTB or rebuild run at the desk, then monitor it from a phone; nothing moves to the cloud |
+| **Integrated Browser MCP** (`browser_*`) | any live work or configuration inside the ARTEX UI (or any localhost page): see and drive the front end directly instead of guessing from code. Read with `browser_eval`/`browser_snapshot`, act with `browser_navigate`/`browser_click`/`browser_type`. Pairs with the back-end view for pinpointing what's actually wrong |
+
+## Live UI Work (Integrated Browser MCP)
+
+When a task means operating or configuring ARTEX through its web console (`http://127.0.0.1:8787`), or checking any localhost page, drive it with the `browser_*` tools rather than inferring behavior from source alone. This gives a complete picture — front end + back end — so findings are precise.
+
+- **Read cheap, read first.** `browser_eval` with a small expression is the fastest way to pull specific values (URL, element text, form state, a table's rows). Prefer it over `browser_snapshot` (accessibility tree) and `browser_dom` (full HTML) — the ARTEX Tasks page alone snapshots to ~112 KB. Use snapshot only to understand structure before acting; use dom only when you truly need the markup.
+- **Read-only by default on live ARTEX.** Navigating and reading is safe. Mutating the UI — creating/editing/deleting tasks, clicking action buttons, submitting forms — is an outward change: confirm before doing it unless the user has said go. `navigate`/`click`/`type`/`eval`/`press`/`drag` are deliberately left on-prompt in `.claude/settings.json`.
+- **Degraded mode is normal here.** The `browser` proposed API is not granted, so the bridge runs one bridge-owned tab (no `browser_tab_open`, can't drive tabs the user opened). `browser_navigate` with no `tabId` still works. Check `browser_status` first; report `degraded: true` rather than diagnosing individual tool failures as bugs.
+- **No HTB-target traffic through the browser.** The console runs on localhost; the worker reaches targets through the SOCKS proxy. Task egress and target scope are separate gates — the browser is for the panel, not for hitting a box.

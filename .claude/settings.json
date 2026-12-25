@@ -3,8 +3,17 @@
   "env": {
     "CLAUDE_CODE_SUBAGENT_MODEL": "claude-opus-4-8"
   },
+  "enabledMcpjsonServers": ["integrated-browser-mcp"],
   "permissions": {
     "allow": [
+      "mcp__integrated-browser-mcp__browser_status",
+      "mcp__integrated-browser-mcp__browser_tab_list",
+      "mcp__integrated-browser-mcp__browser_url",
+      "mcp__integrated-browser-mcp__browser_snapshot",
+      "mcp__integrated-browser-mcp__browser_markdown",
+      "mcp__integrated-browser-mcp__browser_screenshot",
+      "mcp__integrated-browser-mcp__browser_console",
+      "mcp__integrated-browser-mcp__browser_network",
       "Bash(docker ps:*)",
       "Bash(docker images:*)",
       "Bash(docker inspect:*)",
