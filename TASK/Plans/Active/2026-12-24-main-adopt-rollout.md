@@ -1,6 +1,6 @@
 # Adopt `origin/main` (145 commits) without regressing HTB — Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. **DO NOT START** — this plan is written for review only; wait for explicit go.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. **Partially executed 2026-12-25** (see Execution log at end): Tasks 0–2 done and the merge pushed directly to `HTB-V1.1`; Tasks 3–5 (toggles, image rebuild, live recreate) remain gated on explicit go.
 
 **Goal:** Bring the 145 upstream commits into `HTB-V1.1` so we gain the new capability/accuracy, while keeping our configs intact and switching off the on-by-default guardrails that would choke HTB work.
 
@@ -117,4 +117,20 @@
 
 ## Rollback (any gate)
 
-Recreate from `:rollback-pre-merge` images with the orbstack overlay; restore postgres from `~/artex-backups/pg-*.sql` and `keys/`/`data/` from the tar. `HTB-V1.1` is never touched until Task 6, so abandoning the worktree branch is a clean undo.
+Recreate from `:rollback-pre-merge` images with the orbstack overlay; restore postgres from `~/artex-backups/pg-*.sql` and `keys/` from the tar. The live stack still runs the pre-merge images, so a rollback is: don't recreate (nothing to undo yet), or if already recreated, `up -d` the `:rollback-pre-merge` images + restore the DB.
+
+---
+
+## Execution log
+
+**2026-12-25 — Tasks 0–2 executed; merge landed directly on `HTB-V1.1` and pushed.** Operator chose to merge directly on the branch (no worktree) and push.
+
+- **Task 0:** `pg_dump` (48M) + `keys/` backed up to `~/artex-backups/`; `:rollback-pre-merge` tags on artex / runner / worker / egress-proxy / mcp-cve; **0 migrations** in the delta (confirmed via `git log -- db/migrations/`).
+- **Task 1–2:** merged `origin/main` into `HTB-V1.1` — **clean, no conflicts**; customizations intact (crack, seclists, john-jumbo, `.claude/*` gitignore, MCP bind); upstream `proxyguard` COPY present; h2csmuggler folded in (commit `4222a9ff`); compiled clean (52 non-test Go pkgs, `go build` exit 0). Merge commit **`2ea67079`**, pushed. Now **0 behind / 23 ahead** of `main`.
+- **Live 8787 untouched** — still running the pre-merge images.
+
+**Still gated (need explicit go):**
+
+- **Task 3:** set `ARTEX_NOT_FOUND_STORM=off` in `.env` (keep `ARTEX_TARGET_BACKOFF` on — it only reacts to a 429 and caps pauses at 30s). Idle-tunnel-cutoff (#2176) and login-hold (#2110) off-switches **not found** — known-unknowns to confirm.
+- **Task 4:** rebuild worker / panel / runner / egress-proxy / mcp images + verify worker as uid 10001, incl. `h2csmuggler --help` (h2csmuggler was committed **unverified-by-build**; fix forward if the build fails).
+- **Task 5:** recreate the live stack — the one 8787 interruption.
