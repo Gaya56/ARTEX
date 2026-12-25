@@ -1,6 +1,12 @@
 # Side task: cycle the stale worker onto the merged image + deploy housekeeping
 
-**Branch:** `HTB-V1.1`  ·  **Created:** 2026-12-25  ·  **Status:** deferred (do later, not urgent)
+**Branch:** `HTB-V1.1`  ·  **Created:** 2026-12-25  ·  **Status:** CLOSED 2026-12-25 — resolved on its own.
+
+> **Closed:** after Resume, ARTEX **auto-cycled the per-task worker** — `artex-worker-5` now runs the
+> new `artex-worker:local` image (`ac715600…`), replacing the old `91fe01a…`. So Task A was achieved
+> without manual `docker rm` (no stale old-image worker left). Task B housekeeping (commit deploy log,
+> retire plans to `Done/`) is done. The `chmod -R go-w skills` standing rule is captured in file-memory
+> and the keep-warm/How-To. Nothing left to do; filed for the record.
 
 **Why:** after the main-adopt deploy (2026-12-25), task 5 (HTB Caption) was resumed and ARTEX
 **reused the persistent per-task worker container** `artex-worker-5` on the **old pre-merge image**
