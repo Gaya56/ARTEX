@@ -83,13 +83,21 @@ immediately. *Not a backup* — storage charges continue; deletion/rebuild still
 
 ### Layer 2 — the off-box encrypted backup
 
+**Two data stores (discovered during implementation).** The live stack runs
+`docker-compose.yml` + `docker-compose.orbstack.yml`; the orbstack override routes the
+**runner's** `/app/data/tasks` + `/app/data/egress-audit` to the named volume
+`artex_data` (~3900 task files), while the **panel** uses the `./data` bind. A complete
+backup must capture **both**; `backup-push.sh` auto-detects the runner's volume and
+includes it. (`artex_keys`/`artex_skills` volumes are unused; keys/skills are binds + git.)
+
 **Bundle contents** (one outer tar):
 ```
 artex-db-<ts>.sql.gz      # pg_dump, from backup.sh (logical dump → restores into empty DB)
-artex-data-<ts>.tar.gz    # data/ archive, from backup.sh --with-data
-.env                      # POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN, COMPOSE_PROJECT_NAME
-keys/                     # jwt.key, secret.key (secrets-at-rest + session continuity)
-MANIFEST.txt              # timestamp, git commit, sha256 of each member
+artex-data-<ts>.tar.gz    # ./data bind archive, from backup.sh --with-data (panel store)
+artex-voldata-<ts>.tar.gz # the runner's artex_data volume (if present)
+env.backup                # .env: POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN, COMPOSE_PROJECT_NAME
+keys.tar.gz               # jwt.key, secret.key (secrets-at-rest + session continuity)
+MANIFEST.txt              # timestamp, git commit, data-volume name, sha256 of each member
 ```
 → `tar cz …` → **`gpg -c` (AES-256 symmetric)** → single `artex-backup-<ts>.tgz.gpg`.
 

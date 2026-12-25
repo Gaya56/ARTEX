@@ -77,6 +77,13 @@ Back up the key directory as well: without it, JWTs cannot be verified and seale
 secrets cannot be decrypted. Keep it outside the database backup but under the same
 access controls.
 
+For an **off-box, encrypted** backup that carries the DB dump, `data/`, `.env`, and
+`keys/` together to a fresh Codespace or local machine (disaster recovery), use
+`scripts/backup-push.sh` / `scripts/restore.sh` — see
+[TASK/How-To/Codespace-backup-restore.md](../TASK/How-To/Codespace-backup-restore.md).
+`restore.sh` refuses to overwrite a populated data dir or a non-empty database unless
+`--force`, so it is safe to run near a live stack.
+
 Schema migrations are forward-only (`db/migrations/`, rules in `db/db.go`): there are
 no down migrations. An older binary refuses to start against a database that has a
 migration it does not ship. To roll back an upgrade, take a dump before upgrading,
