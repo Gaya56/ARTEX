@@ -40,7 +40,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$FILE" ] && [ -f "$FILE" ] || { echo "--file BUNDLE required (readable)" >&2; exit 2; }
-[ -n "$INTO" ] || { echo "--into DIR required (explicit, to avoid a stray target)" >&2; exit 2; }
+# --into is required only when files are actually written (not with --skip-data),
+# so a DB-only or volume-only restore does not need a file target.
+[ "$SKIP_DATA" -eq 1 ] || [ -n "$INTO" ] || { echo "--into DIR required when restoring files (omit only with --skip-data)" >&2; exit 2; }
 
 cd "$(dirname "$0")/.."
 command -v gpg >/dev/null || { echo "gpg not found" >&2; exit 1; }

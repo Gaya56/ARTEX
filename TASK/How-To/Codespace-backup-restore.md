@@ -65,11 +65,21 @@ until docker exec "$(docker compose ps -q postgres)" pg_isready -U artex >/dev/n
 sudo scripts/restore.sh --file /path/to/artex-backup-<ts>.tgz.gpg --skip-data --skip-voldata \
   --db-container "$(docker compose ps -q postgres)" --passphrase-file ~/.artex-backup-pass
 
+# 4b. harden skills/ + keys/ perms BEFORE the panel boots. A fresh clone inherits
+#     umask 0002 → group-writable skills/, which the panel's fail-closed isolation
+#     self-test rejects (it crash-loops at health 000, "enforce isolation failed …
+#     writable by others"). Same guard the live upstream-merge redeploy uses.
+chmod -R go-w skills keys
+
 # 5. bring up the full stack THE SAME WAY it runs here — with the orbstack override,
 #    so the runner reads the restored artex_data volume (else it uses ./data):
 docker compose -f docker-compose.yml -f docker-compose.orbstack.yml up -d
 curl -s -o /dev/null -w 'ARTEX HTTP: %{http_code}\n' http://127.0.0.1:8787/
 ```
+
+> ⚠️ Skip step 4b and the panel will **not** come up — the restore itself is still
+> correct (DB, files, volume all load), but the server fail-closes on the isolation
+> self-test until `skills/` and `keys/` are no longer group/other-writable.
 
 Restoring **from a local file** uses `--file`; restoring **from the private repo**
 (once the upload leg exists) will use `--tag latest`. If you start the stack *without*
@@ -80,7 +90,8 @@ the orbstack override (runner uses `./data`), add `--skip-voldata` in step 2.
 - `restore.sh` runs **all checks before any write** and **refuses** to overwrite a
   non-empty `--into/data`, an existing `--into/.env`, a non-empty `--into/keys`, a
   non-empty data volume, or a non-empty target DB unless `--force`. `--into` is
-  required, so the live repo is never a stray target. Verified: populated data dir,
+  required whenever files are written (omit it only with `--skip-data`), so the live
+  repo is never a stray target. Verified: populated data dir,
   an existing `.env`, and a non-empty DB each refused (exit 1).
 - The restore **rehearsal** uses a disposable postgres (`--db-container`), a throwaway
   volume (`--data-volume`), and a temp dir (`--into`), so it never touches the live
@@ -107,8 +118,12 @@ docker rm -f $PG; docker volume rm -f $VOLT; sudo rm -rf "$T"
   reproduced **81/81** DB tables and **3922/3922** runner task files; `data/`+`.env`+
   `keys/` restored; all three guards (populated data, existing `.env`, non-empty DB)
   refused; live stack unaffected (HTTP 200, volume file count unchanged).
-- **Assembled from tested pieces, not yet dry-run end-to-end:** the full fresh-machine
-  sequence above (steps 1–5). Recommended final gate: run it once in a scratch dir / git
-  worktree with its own `COMPOSE_PROJECT_NAME` before trusting it for real.
+- **Dry-run end-to-end (2026-12-25):** the full fresh-machine sequence (steps 1–5) was
+  rehearsed in an isolated project (`COMPOSE_PROJECT_NAME=artexdr`, own volumes, panel
+  remapped to `127.0.0.1:18787`, reused images). Fresh clone → restore files + runner
+  volume → isolated postgres → DB load → **`chmod -R go-w skills keys`** → full stack
+  booted **all-healthy** → restored panel served **HTTP 200**; teardown clean; live stack
+  stayed HTTP 200 throughout. The `chmod` step (4b) was the one addition the fresh path
+  needed beyond the rehearsal pieces.
 - **Not built yet:** the upload leg (Approach A) — needs the private repo + a fine-grained
   PAT (Codespaces secret `ARTEX_BACKUP_TOKEN`).
